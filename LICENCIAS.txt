@@ -1,0 +1,20 @@
+LICENCIAS DE ESTE PAQUETE
+=========================
+
+1) ContentStudios · puente de emisión
+   © ContentStudios. Programa gratuito para usar con ContentStudios.
+
+2) FFmpeg (archivo «ffmpeg» / «ffmpeg.exe»)
+   FFmpeg es software libre de los desarrolladores de FFmpeg (https://ffmpeg.org).
+   Esta copia es una compilación estática sin modificar, distribuida bajo la
+   Licencia Pública General de GNU, versión 3 (GPL-3.0): ver GPL-3.0.txt.
+   Procedencia de la compilación: https://github.com/eugeneware/ffmpeg-static
+   (versión «b6.1.1»), que recoge las compilaciones de https://www.gyan.dev/ffmpeg/builds/
+   (Windows), https://www.osxexperts.net (Mac) y https://johnvansickle.com/ffmpeg/ (Linux).
+   Código fuente de FFmpeg: https://ffmpeg.org/download.html#get-sources
+   Si quieres el código fuente exacto de esta copia, escríbenos desde el Centro de
+   ayuda de ContentStudios y te lo enviamos (oferta válida durante 3 años).
+   El puente usa FFmpeg como un programa aparte: no lo modifica ni lo enlaza.
+
+3) Bun (el motor que ejecuta el puente dentro del mismo archivo)
+   © Oven, licencia MIT: https://github.com/oven-sh/bun/blob/main/LICENSE.md
