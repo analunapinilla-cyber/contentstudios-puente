@@ -1,0 +1,34 @@
+CONTENTSTUDIOS · PUENTE DE EMISIÓN (Mac)
+========================================
+
+Manda el programa de Realización a YouTube, Twitch, LinkedIn o cualquier RTMP
+con tu propia conexión, como vMix. Gratis. No hace falta instalar nada más.
+
+Hay dos versiones: «Mac-Apple» para Macs con chip M1, M2, M3, M4… y «Mac-Intel»
+para los Mac con procesador Intel ( › Acerca de este Mac › Chip o Procesador).
+
+CÓMO SE USA
+1. Descomprime la carpeta y muévela donde quieras (por ejemplo, a Aplicaciones o al Escritorio).
+2. Doble clic en «abrir-puente.command». Se abre el Terminal con el mensaje «Listo».
+   Déjalo abierto mientras emites; para terminar, cierra la ventana.
+3. En ContentStudios › Realización › emitir › «Desde este ordenador» verás el punto verde.
+   Añade YouTube, Twitch, LinkedIn o un RTMP con su clave y pulsa «empezar a emitir».
+
+LA PRIMERA VEZ (solo una vez)
+macOS avisa de que el programa es de un «desarrollador no identificado» porque aún
+no lleva firma de Apple de pago:
+- macOS 15 (Sequoia) o posterior: tras el aviso, abre Ajustes del Sistema ›
+  Privacidad y seguridad, baja hasta el final y pulsa «Abrir igualmente». Vuelve a
+  hacer doble clic en «abrir-puente.command» y confirma «Abrir».
+- macOS 14 o anterior: clic derecho (o Control + clic) en «abrir-puente.command» ›
+  «Abrir» › «Abrir».
+Si Chrome pregunta si la web puede conectarse a otras aplicaciones o dispositivos de
+este equipo, pulsa «Permitir».
+
+CONSEJOS
+- Subida necesaria por cada plataforma: ~5 Mbps (720p), ~6 Mbps (1080p30), ~10 Mbps (1080p60).
+- El puente usa el codificador de vídeo del Mac (VideoToolbox) y apenas carga el equipo.
+- Solo escucha en este Mac (127.0.0.1) y solo atiende a ContentStudios.
+  Tus claves de emisión no se guardan en ningún sitio.
+
+Licencias: ver LICENCIAS.txt.

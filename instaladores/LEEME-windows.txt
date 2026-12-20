@@ -1,0 +1,27 @@
+CONTENTSTUDIOS · PUENTE DE EMISIÓN (Windows)
+============================================
+
+Manda el programa de Realización a YouTube, Twitch, LinkedIn o cualquier RTMP
+con tu propia conexión, como vMix. Gratis. No hace falta instalar nada más.
+
+CÓMO SE USA
+1. Descomprime esta carpeta donde quieras (por ejemplo, en el Escritorio).
+2. Doble clic en «ContentStudios Puente.exe». Se abre una ventana negra que dice «Listo».
+   Déjala abierta mientras emites; para terminar, ciérrala.
+3. En ContentStudios › Realización › emitir › «Desde este ordenador» verás el punto verde.
+   Añade YouTube, Twitch, LinkedIn o un RTMP con su clave y pulsa «empezar a emitir».
+
+LA PRIMERA VEZ
+- Windows puede decir «Windows protegió su PC». Pulsa «Más información» y
+  «Ejecutar de todas formas». Sale porque el programa aún no lleva firma de pago.
+- Si Chrome pregunta si la web puede conectarse a otras aplicaciones o dispositivos
+  de este equipo, pulsa «Permitir»: así la web habla con el puente.
+
+CONSEJOS
+- Subida necesaria por cada plataforma: ~5 Mbps (720p), ~6 Mbps (1080p30), ~10 Mbps (1080p60).
+- Si aparece «el equipo no da abasto», baja a 720p. Con tarjeta NVIDIA, Intel o AMD
+  el puente la usa sola y apenas carga el ordenador.
+- El puente solo escucha en este ordenador (127.0.0.1) y solo atiende a ContentStudios.
+  Tus claves de emisión no se guardan en ningún sitio.
+
+Licencias: ver LICENCIAS.txt.

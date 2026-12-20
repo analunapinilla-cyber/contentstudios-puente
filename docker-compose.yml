@@ -1,0 +1,23 @@
+# Servidor de emisión gratuito (p. ej. una VM «Always Free» de Oracle Cloud).
+# 1) Apunta un subdominio (emision.tudominio.com) a la IP de la VM.
+# 2) Crea .env con BRIDGE_TOKEN=<openssl rand -hex 24> y BRIDGE_DOMAIN=emision.tudominio.com
+# 3) docker compose up -d   →  Caddy saca el certificado HTTPS solo.
+services:
+  bridge:
+    build: .
+    restart: unless-stopped
+    environment:
+      BRIDGE_TOKEN: ${BRIDGE_TOKEN:?Falta BRIDGE_TOKEN en .env}
+      BRIDGE_MAX_SESSIONS: ${BRIDGE_MAX_SESSIONS:-2}
+      BRIDGE_ORIGINS: ${BRIDGE_ORIGINS:-}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      BRIDGE_DOMAIN: ${BRIDGE_DOMAIN:?Falta BRIDGE_DOMAIN en .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+volumes:
+  caddy_data:

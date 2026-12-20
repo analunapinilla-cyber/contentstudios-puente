@@ -1,0 +1,6 @@
+{$BRIDGE_DOMAIN} {
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy bridge:8789
+}

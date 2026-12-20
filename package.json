@@ -1,0 +1,22 @@
+{
+  "name": "contentstudios-bridge",
+  "version": "1.0.0",
+  "description": "Puente de emisión gratuito de ContentStudios: manda el programa de Realización a YouTube, Twitch, LinkedIn o cualquier RTMP con FFmpeg.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "contentstudios-bridge": "server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test lib.test.mjs",
+    "instaladores": "bash instaladores/build-installers.sh"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/analunapinilla-cyber/contentstudios-puente"
+  }
+}

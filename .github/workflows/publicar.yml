@@ -1,0 +1,50 @@
+# Fabrica los instaladores (Windows, Mac Apple, Mac Intel) y los publica como «Release».
+# En repositorios públicos GitHub no cobra ni los minutos ni las descargas.
+name: Publicar instaladores
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - server.mjs
+      - lib.mjs
+      - package.json
+      - instaladores/**
+      - .github/workflows/publicar.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar
+  cancel-in-progress: true
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pruebas
+        run: node --test lib.test.mjs
+
+      - name: Fabricar instaladores
+        run: bash instaladores/build-installers.sh
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" dist/*.zip --clobber
+          else
+            gh release create "$VERSION" dist/*.zip --latest \
+              --title "Puente de emisión ${VERSION#v}" \
+              --notes "Instaladores del puente de emisión gratuito de ContentStudios para Windows, Mac con chip Apple y Mac Intel. Descomprime y abre con doble clic: lleva FFmpeg dentro. Instrucciones en el LEEME.txt de cada paquete."
+          fi

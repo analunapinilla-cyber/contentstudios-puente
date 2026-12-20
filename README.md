@@ -22,6 +22,10 @@ La primera vez Windows («Windows protegió su PC» › Más información › Ej
 
 El puente solo escucha en tu propio ordenador (`127.0.0.1`) y solo atiende a la web de ContentStudios. Tus claves de emisión van directas a cada plataforma: no se guardan en ningún sitio.
 
+## Código
+
+Este repositorio contiene todo el código del puente (`server.mjs` y `lib.mjs`, sin dependencias). Cada cambio en `main` vuelve a fabricar y publicar los instaladores de forma automática. Cómo funciona por dentro, el modo servidor (Docker) y la API: [docs/DESARROLLO.md](docs/DESARROLLO.md).
+
 ## Licencias
 
 Incluye FFmpeg (GPL-3.0) sin modificar y el motor Bun (MIT). Ver [LICENCIAS.txt](LICENCIAS.txt) y [GPL-3.0.txt](GPL-3.0.txt).
