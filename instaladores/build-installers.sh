@@ -19,7 +19,7 @@ mkdir -p "$CACHE"
 ffmpeg_for() { # $1 = plataforma de ffmpeg-static (win32-x64, darwin-arm64, darwin-x64)
   local file="$CACHE/ffmpeg-$1"
   if [ ! -s "$file" ]; then
-    echo "· descargando FFmpeg $1"
+    echo "· descargando FFmpeg $1" >&2 # por stderr: stdout es la ruta que devuelve esta función
     curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/$FFMPEG_TAG/ffmpeg-$1.gz" | gunzip > "$file"
   fi
   echo "$file"
