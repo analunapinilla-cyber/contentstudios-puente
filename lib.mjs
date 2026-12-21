@@ -1,6 +1,6 @@
 // Lógica pura del puente de emisión: sin red ni procesos, para poder probarla con `node --test`.
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 export const DEFAULT_PORT = 8789;
 
 /** Webs desde las que se acepta emitir. Se pueden añadir más con BRIDGE_ORIGINS (separadas por comas). */
@@ -14,13 +14,9 @@ export const DEFAULT_ORIGINS = [
 
 export const MAX_DESTINATIONS = 5;
 
-/**
- * Sala gratis: el puente trocea el programa (HLS, 2 s) en dos calidades y sube cada trozo a R2 con URLs firmadas por la app.
- * «a» es la calidad de la emisión; «b», 480p ligera para móviles y redes flojas. El reproductor elige solo.
- */
+/** Sala gratis: el puente trocea el programa (HLS, 2 s) y sube cada trozo a R2 con URLs firmadas por la app. */
 export const HLS_PLAYLIST = "puente.m3u8";
-export const HLS_VARIANTS = { a: "alta.m3u8", b: "baja.m3u8" };
-export const HLS_LOW = { width: 854, height: 480, fps: 30, videoKbps: 1000, audioKbps: 96 };
+export const HLS_SEGMENT_PATTERN = "p-%05d.ts";
 export const MAX_HLS_URLS = 600;
 // Tienen que coincidir con las que firma la app (lib/live-switch/bridge-hls.ts): si no, R2 rechaza la subida.
 export const HLS_PLAYLIST_HEADERS = { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-cache, max-age=1" };
@@ -75,43 +71,24 @@ function httpsUrl(value) {
   }
 }
 
-/** URLs de subida a R2: [{ seq, a, b }], una por trozo y calidad. */
+/** URLs de subida a R2: [{ seq, url }], cada una para un trozo. */
 export function parseHlsSegments(value) {
   if (!Array.isArray(value) || value.length > MAX_HLS_URLS) return null;
   const segments = [];
   for (const item of value) {
-    const a = httpsUrl(item?.a);
-    const b = httpsUrl(item?.b);
-    if (!Number.isInteger(item?.seq) || item.seq < 0 || !a || !b) return null;
-    segments.push({ seq: item.seq, a, b });
+    const url = httpsUrl(item?.url);
+    if (!Number.isInteger(item?.seq) || item.seq < 0 || !url) return null;
+    segments.push({ seq: item.seq, url });
   }
   return segments;
 }
 
 export function parseHls(value) {
   if (value === undefined || value === null) return { ok: true, hls: null };
-  const masterUrl = httpsUrl(value.masterUrl);
-  const playlists = { a: httpsUrl(value.playlists?.a), b: httpsUrl(value.playlists?.b) };
+  const playlistUrl = httpsUrl(value.playlistUrl);
   const segments = parseHlsSegments(value.segments);
-  if (!masterUrl || !playlists.a || !playlists.b || !segments || segments.length === 0) return { ok: false };
-  return { ok: true, hls: { masterUrl, playlists, segments } };
-}
-
-/** Lista principal: las dos calidades con su ancho de banda; el reproductor empieza por la primera y cambia sola. */
-export function masterPlaylist(preset) {
-  const p = PRESETS[preset] ?? PRESETS["1080p30"];
-  const high = Math.round((p.videoKbps + 160) * 1000 * 1.1);
-  const low = Math.round((HLS_LOW.videoKbps + HLS_LOW.audioKbps) * 1000 * 1.1);
-  return [
-    "#EXTM3U",
-    "#EXT-X-VERSION:6",
-    "#EXT-X-INDEPENDENT-SEGMENTS",
-    `#EXT-X-STREAM-INF:BANDWIDTH=${high},RESOLUTION=${p.width}x${p.height},FRAME-RATE=${p.fps.toFixed(3)}`,
-    HLS_VARIANTS.a,
-    `#EXT-X-STREAM-INF:BANDWIDTH=${low},RESOLUTION=${HLS_LOW.width}x${HLS_LOW.height},FRAME-RATE=${HLS_LOW.fps.toFixed(3)}`,
-    HLS_VARIANTS.b,
-    "",
-  ].join("\n");
+  if (!playlistUrl || !segments || segments.length === 0) return { ok: false };
+  return { ok: true, hls: { playlistUrl, segments } };
 }
 
 export function parseStartBody(body) {
@@ -168,26 +145,9 @@ export function encoderArgs(encoder, { fps, videoKbps }) {
 export function teeTarget(urls, hls = false) {
   const outputs = urls.map((url) => `[f=flv:onfail=ignore:flvflags=no_duration_filesize]${url}`);
   if (hls) {
-    outputs.push(`[f=hls:onfail=ignore:hls_time=2:hls_list_size=8:start_number=0:hls_flags=delete_segments+independent_segments+temp_file:hls_segment_filename=a-%05d.ts]${HLS_VARIANTS.a}`);
+    outputs.push(`[f=hls:onfail=ignore:hls_time=2:hls_list_size=8:start_number=0:hls_flags=delete_segments+independent_segments+temp_file:hls_segment_filename=${HLS_SEGMENT_PATTERN}]${HLS_PLAYLIST}`);
   }
   return outputs.join("|");
-}
-
-/** La calidad ligera va en una salida aparte (otra codificación, 480p): las plataformas no la reciben. */
-function lowRenditionArgs() {
-  return [
-    "-map", "[lo]",
-    "-map", "0:a:0?",
-    ...encoderArgs("libx264", { fps: HLS_LOW.fps, videoKbps: HLS_LOW.videoKbps }),
-    "-c:a", "aac", "-b:a", `${HLS_LOW.audioKbps}k`, "-ar", "48000", "-ac", "2",
-    "-f", "hls",
-    "-hls_time", "2",
-    "-hls_list_size", "8",
-    "-start_number", "0",
-    "-hls_flags", "delete_segments+independent_segments+temp_file",
-    "-hls_segment_filename", "b-%05d.ts",
-    HLS_VARIANTS.b,
-  ];
 }
 
 /** Nombres de los trozos que cita una lista HLS, en orden. */
@@ -196,14 +156,14 @@ export function playlistSegments(text) {
 }
 
 export function segmentSeq(name) {
-  const match = /^([ab])-(\d{5,})\.ts$/.exec(name);
-  return match ? Number.parseInt(match[2], 10) : null;
+  const match = /^p-(\d{5,})\.ts$/.exec(name);
+  return match ? Number.parseInt(match[1], 10) : null;
 }
 
 /** Argumentos de FFmpeg: lee el programa por la entrada estándar y lo manda a todos los destinos. */
 export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
   const p = PRESETS[preset] ?? PRESETS["1080p30"];
-  const base = [
+  return [
     "-hide_banner",
     "-loglevel", "warning",
     "-nostats",
@@ -212,19 +172,13 @@ export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
     "-fflags", "+genpts+discardcorrupt",
     "-thread_queue_size", "1024",
     "-i", "pipe:0",
-  ];
-  const main = `scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,fps=${p.fps},format=yuv420p`;
-  const audio = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"];
-  if (!hls) {
-    return [...base, "-map", "0:v:0", "-map", "0:a:0?", "-vf", main, ...encoderArgs(encoder, p), ...audio, "-f", "tee", teeTarget(urls)];
-  }
-  // Con sala: la imagen se reparte en dos, la calidad de emisión (plataformas + sala «a») y 480p (sala «b»).
-  const filter = `[0:v]${main},split=2[hi][lo0];[lo0]scale=${HLS_LOW.width}:${HLS_LOW.height},fps=${HLS_LOW.fps},format=yuv420p[lo]`;
-  return [
-    ...base,
-    "-filter_complex", filter,
-    "-map", "[hi]", "-map", "0:a:0?", ...encoderArgs(encoder, p), ...audio, "-f", "tee", teeTarget(urls, true),
-    ...lowRenditionArgs(),
+    "-map", "0:v:0",
+    "-map", "0:a:0?",
+    "-vf", `scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,fps=${p.fps},format=yuv420p`,
+    ...encoderArgs(encoder, p),
+    "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-f", "tee",
+    teeTarget(urls, hls),
   ];
 }
 

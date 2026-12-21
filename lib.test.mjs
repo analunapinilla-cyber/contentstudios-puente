@@ -10,7 +10,6 @@ import {
   parseOrigins,
   parseProgress,
   parseStartBody,
-  masterPlaylist,
   playlistSegments,
   segmentSeq,
   redactUrl,
@@ -87,46 +86,23 @@ test("los trozos se escriben en orden aunque lleguen desordenados", () => {
 });
 
 test("sala: HLS opcional, sin plataformas vale si hay sala", () => {
-  const u = (name) => `https://r2.example.com/b/live/x/${name}?X-Amz-Signature=a`;
-  const hls = { masterUrl: u("puente.m3u8"), playlists: { a: u("alta.m3u8"), b: u("baja.m3u8") }, segments: [{ seq: 0, a: u("a-00000.ts"), b: u("b-00000.ts") }] };
+  const hls = { playlistUrl: "https://r2.example.com/b/live/x/puente.m3u8?X-Amz-Signature=a", segments: [{ seq: 0, url: "https://r2.example.com/b/live/x/p-00000.ts?s=1" }] };
   const parsed = parseStartBody({ urls: [], hls });
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.urls, []);
   assert.equal(parsed.hls.segments.length, 1);
   assert.deepEqual(parseStartBody({ urls: [] }), { ok: false, error: "destination:empty" });
-  assert.deepEqual(parseStartBody({ urls: [YT], hls: { ...hls, masterUrl: "http://inseguro.com/x" } }), { ok: false, error: "hls:invalid" });
-  assert.deepEqual(parseStartBody({ urls: [YT], hls: { ...hls, segments: [{ seq: 0, a: u("a") }] } }), { ok: false, error: "hls:invalid" });
+  assert.deepEqual(parseStartBody({ urls: [YT], hls: { playlistUrl: "http://inseguro.com/x", segments: hls.segments } }), { ok: false, error: "hls:invalid" });
   assert.equal(parseStartBody({ urls: [YT] }).hls, null);
-});
-
-test("sala: dos calidades, la alta con las plataformas y la ligera aparte", () => {
-  const args = buildFfmpegArgs({ urls: [YT], preset: "1080p60", encoder: "libx264", hls: true });
-  const filter = args[args.indexOf("-filter_complex") + 1];
-  assert.match(filter, /split=2\[hi\]\[lo0\];\[lo0\]scale=854:480,fps=30/);
-  const teeIndex = args.indexOf("tee") + 1;
-  const tee = args[teeIndex].split("|");
+  const args = buildFfmpegArgs({ urls: [YT], preset: "720p30", encoder: "libx264", hls: true });
+  const tee = args.at(-1).split("|");
   assert.equal(tee.length, 2);
-  assert.ok(tee[0].endsWith(YT));
-  assert.match(tee[1], /^\[f=hls:onfail=ignore:hls_time=2:.*hls_segment_filename=a-%05d\.ts\]alta\.m3u8$/);
-  assert.equal(args.at(-1), "baja.m3u8");
-  assert.equal(args[args.lastIndexOf("-hls_segment_filename") + 1], "b-%05d.ts");
-  assert.equal(args[args.lastIndexOf("-g") + 1], "60", "la ligera también con fotograma clave cada 2 s");
-  // Sin sala, como siempre: una sola codificación.
-  assert.equal(buildFfmpegArgs({ urls: [YT], preset: "720p30", encoder: "libx264" }).includes("-filter_complex"), false);
-});
-
-test("lista principal con las dos calidades", () => {
-  const text = masterPlaylist("1080p30");
-  assert.match(text, /^#EXTM3U\n/);
-  assert.match(text, /BANDWIDTH=6776000,RESOLUTION=1920x1080,FRAME-RATE=30\.000\nalta\.m3u8/);
-  assert.match(text, /RESOLUTION=854x480,FRAME-RATE=30\.000\nbaja\.m3u8/);
+  assert.match(tee[1], /^\[f=hls:onfail=ignore:hls_time=2:.*hls_segment_filename=p-%05d\.ts\]puente\.m3u8$/);
 });
 
 test("lee los trozos de una lista HLS", () => {
-  const text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\na-00003.ts\n#EXTINF:2.000,\na-00004.ts\n#EXT-X-ENDLIST\n";
-  assert.deepEqual(playlistSegments(text), ["a-00003.ts", "a-00004.ts"]);
-  assert.equal(segmentSeq("a-00004.ts"), 4);
-  assert.equal(segmentSeq("b-00012.ts"), 12);
+  const text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\np-00003.ts\n#EXTINF:2.000,\np-00004.ts\n#EXT-X-ENDLIST\n";
+  assert.deepEqual(playlistSegments(text), ["p-00003.ts", "p-00004.ts"]);
+  assert.equal(segmentSeq("p-00004.ts"), 4);
   assert.equal(segmentSeq("../etc/passwd"), null);
-  assert.equal(segmentSeq("p-00001.ts"), null);
 });

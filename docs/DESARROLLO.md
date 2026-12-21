@@ -43,11 +43,11 @@ npm run instaladores   # → dist/ContentStudios-Puente-{Windows,Mac-Apple,Mac-I
 
 ## Sala propia gratis (Cloudflare R2)
 
-Con **Desde este ordenador** y la sala encendida, el puente (desde la 1.2.0) trocea el programa en HLS de 2 s **en dos calidades** —la de la emisión (720p/1080p) y una ligera de 480p a ~1 Mbps— y sube cada trozo a Cloudflare R2. La lista principal (`puente.m3u8`) apunta a las dos (`alta.m3u8`, `baja.m3u8`) y el reproductor de cada espectador elige sola según su conexión, como YouTube. Las plataformas solo reciben la calidad alta; la ligera es una segunda codificación (libx264 a 480p, poca CPU). Quien abre el enlace de la sala lo ve desde R2: **sin LiveKit, sin tope de espectadores y sin coste por espectador** (R2 no cobra la salida de datos). Lleva unos segundos de retraso, como YouTube.
+Con **Desde este ordenador** y la sala encendida, el puente (desde la 1.1.0) trocea el programa en HLS de 2 s y sube cada trozo a Cloudflare R2. Quien abre el enlace de la sala lo ve desde R2: **sin LiveKit, sin tope de espectadores y sin coste por espectador** (R2 no cobra la salida de datos). Lleva unos segundos de retraso, como YouTube.
 
 - El servidor de ContentStudios firma URLs de subida de un solo archivo y con caducidad (`/api/live-switch/stream`, acción `hls-urls`, firma S3 v4 en `lib/live-switch/r2-presign.ts`, comprobada contra el SDK de AWS). Las claves de R2 nunca llegan al ordenador del realizador.
 - El enlace de la sala lleva la marca «puente» (`via: "bridge"`) y `/api/live-switch/watch-token` manda a los espectadores directamente a `…/live/<carpeta>/puente.m3u8`.
-- Sin R2 configurado o con un puente anterior a 1.2.0, la sala va por LiveKit como antes (nada se rompe).
+- Sin R2 configurado o con un puente anterior a 1.1.0, la sala va por LiveKit como antes (nada se rompe).
 
 **Configuración (una vez, en Cloudflare y Vercel)** — son las mismas variables que ya usa la «sala grande»:
 
@@ -62,7 +62,7 @@ En el bucket:
 1. **CORS**: permitir `GET` y `HEAD` desde `https://contentstudios.app`, `https://www.contentstudios.app` y `https://beta.contentstudios.app`.
 2. **Regla de ciclo de vida**: borrar los objetos con prefijo `live/` al cabo de 1 día (los directos no se guardan ahí; la grabación va aparte).
 
-Plan gratuito de R2: 10 GB guardados, 1 millón de escrituras y 10 millones de lecturas al mes, salida de datos gratis. Un directo sube ~7.200 archivos por hora con las dos calidades (trozo + lista cada 2 s por calidad: ≈ 139 h de directo al mes gratis; después, unos 3 céntimos por hora) y cada espectador lee ~1 archivo por segundo (de una sola calidad) (≈ 2.800 horas-espectador gratis; luego 0,36 $ por millón, y con el dominio propio la caché de Cloudflare se come casi todas).
+Plan gratuito de R2: 10 GB guardados, 1 millón de escrituras y 10 millones de lecturas al mes, salida de datos gratis. Un directo sube ~3.600 archivos por hora (≈ 270 h de directo al mes gratis) y cada espectador lee ~1 archivo por segundo (≈ 2.800 horas-espectador gratis; luego 0,36 $ por millón, y con el dominio propio la caché de Cloudflare se come casi todas).
 
 ## Opción sin instalar nada: el puente en un servidor (gratis)
 
