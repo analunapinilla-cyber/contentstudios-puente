@@ -62,7 +62,7 @@ En el bucket:
 1. **CORS**: permitir `GET` y `HEAD` desde `https://contentstudios.app`, `https://www.contentstudios.app` y `https://beta.contentstudios.app`.
 2. **Regla de ciclo de vida**: borrar los objetos con prefijo `live/` al cabo de 1 día (los directos no se guardan ahí; la grabación va aparte).
 
-Plan gratuito de R2: 10 GB guardados, 1 millón de escrituras y 10 millones de lecturas al mes, salida de datos gratis. Un directo sube ~5.400 archivos por hora con las dos calidades (≈ 185 h de directo al mes gratis) y cada espectador lee ~1 archivo por segundo (de una sola calidad) (≈ 2.800 horas-espectador gratis; luego 0,36 $ por millón, y con el dominio propio la caché de Cloudflare se come casi todas).
+Plan gratuito de R2: 10 GB guardados, 1 millón de escrituras y 10 millones de lecturas al mes, salida de datos gratis. Un directo sube ~7.200 archivos por hora con las dos calidades (trozo + lista cada 2 s por calidad: ≈ 139 h de directo al mes gratis; después, unos 3 céntimos por hora) y cada espectador lee ~1 archivo por segundo (de una sola calidad) (≈ 2.800 horas-espectador gratis; luego 0,36 $ por millón, y con el dominio propio la caché de Cloudflare se come casi todas).
 
 ## Opción sin instalar nada: el puente en un servidor (gratis)
 
