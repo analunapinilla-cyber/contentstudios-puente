@@ -1,6 +1,6 @@
 # ContentStudios · Puente de emisión
 
-Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores. No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario.
+Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores, y desde la 1.2.0 en dos calidades (la del directo y una ligera para móviles). No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario.
 
 ## Descargar
 

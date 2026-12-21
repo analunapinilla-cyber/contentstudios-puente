@@ -16,14 +16,15 @@ import { fileURLToPath } from "node:url";
 import {
   ChunkQueue,
   DEFAULT_PORT,
-  HLS_PLAYLIST,
   HLS_PLAYLIST_HEADERS,
   HLS_SEGMENT_HEADERS,
+  HLS_VARIANTS,
   VERSION,
   buildFfmpegArgs,
   failedDestinations,
   isAllowedOrigin,
   isLoopbackHost,
+  masterPlaylist,
   parseHlsSegments,
   parseOrigins,
   parseProgress,
@@ -149,7 +150,7 @@ function publicSession(session) {
     // Sala gratis: hasta qué trozo hay URLs de subida (la app pide más antes de que se acaben).
     hls: session.hls ? {
       uploaded: session.hls.uploaded,
-      nextSeq: session.hls.nextSeq,
+      nextSeq: Math.min(session.hls.next.a, session.hls.next.b),
       urlsUntil: session.hls.urlsUntil,
       error: session.hls.error,
     } : null,
@@ -169,44 +170,60 @@ async function upload(url, body, headers) {
   return false;
 }
 
-/** Sube a R2 los trozos nuevos (en orden) y después la lista, que es lo que leen los espectadores. */
+/** Sube a R2 los trozos nuevos de una calidad (en orden) y después su lista. */
+async function pumpVariant(hls, variant, final) {
+  const text = await readFile(join(hls.dir, HLS_VARIANTS[variant]), "utf8").catch(() => null);
+  if (!text || (text === hls.lastPlaylist[variant] && !final)) return true;
+  for (const name of playlistSegments(text)) {
+    const seq = segmentSeq(name);
+    if (seq === null || seq < hls.next[variant]) continue;
+    const url = hls.urls.get(seq)?.[variant];
+    if (!url) {
+      hls.error = "hls:no-urls";
+      return false;
+    }
+    const body = await readFile(join(hls.dir, name)).catch(() => null);
+    if (!body) continue;
+    if (!(await upload(url, body, HLS_SEGMENT_HEADERS))) {
+      hls.error = "hls:upload";
+      return false;
+    }
+    hls.next[variant] = seq + 1;
+    if (variant === "a") hls.uploaded += 1;
+    // La URL de un trozo ya subido en las dos calidades no vuelve a hacer falta.
+    if (hls.next.a > seq && hls.next.b > seq) hls.urls.delete(seq);
+  }
+  if (!(await upload(hls.playlists[variant], text, HLS_PLAYLIST_HEADERS))) {
+    hls.error = "hls:upload";
+    return false;
+  }
+  hls.lastPlaylist[variant] = text;
+  return true;
+}
+
+/**
+ * Sala: sube las dos calidades y, en cuanto las dos tienen lista, la lista principal (la que abren los espectadores).
+ * Antes de eso no hay lista principal: el reproductor espera en vez de abrir una calidad que aún no existe.
+ */
 async function pumpHls(session, final = false) {
   const hls = session.hls;
   if (!hls || hls.busy || hls.closed) return;
   hls.busy = true;
   try {
-    const text = await readFile(join(hls.dir, HLS_PLAYLIST), "utf8").catch(() => null);
-    if (!text || (text === hls.lastPlaylist && !final)) return;
-    for (const name of playlistSegments(text)) {
-      const seq = segmentSeq(name);
-      if (seq === null || seq < hls.nextSeq) continue;
-      const url = hls.urls.get(seq);
-      if (!url) {
-        hls.error = "hls:no-urls";
-        return;
-      }
-      const body = await readFile(join(hls.dir, name)).catch(() => null);
-      if (!body) continue;
-      if (!(await upload(url, body, HLS_SEGMENT_HEADERS))) {
-        hls.error = "hls:upload";
-        return;
-      }
-      hls.urls.delete(seq);
-      hls.nextSeq = seq + 1;
-      hls.uploaded += 1;
-      hls.error = null;
+    const ok = (await pumpVariant(hls, "a", final)) && (await pumpVariant(hls, "b", final));
+    if (ok) hls.error = null;
+    if (!hls.masterUploaded && hls.lastPlaylist.a && hls.lastPlaylist.b) {
+      hls.masterUploaded = await upload(hls.masterUrl, masterPlaylist(session.preset), HLS_PLAYLIST_HEADERS);
     }
-    if (await upload(hls.playlistUrl, text, HLS_PLAYLIST_HEADERS)) hls.lastPlaylist = text;
-    else hls.error = "hls:upload";
   } finally {
     hls.busy = false;
   }
 }
 
 function addHlsUrls(session, segments) {
-  for (const { seq, url } of segments) {
-    if (seq < session.hls.nextSeq) continue;
-    session.hls.urls.set(seq, url);
+  for (const { seq, a, b } of segments) {
+    if (seq < Math.min(session.hls.next.a, session.hls.next.b)) continue;
+    session.hls.urls.set(seq, { a, b });
     session.hls.urlsUntil = Math.max(session.hls.urlsUntil, seq + 1);
   }
 }
@@ -257,7 +274,20 @@ function startSession({ urls, preset, hls }) {
     failed: new Set(),
     log: "",
     progressText: "",
-    hls: hls ? { dir, playlistUrl: hls.playlistUrl, urls: new Map(), urlsUntil: 0, nextSeq: 0, uploaded: 0, lastPlaylist: "", busy: false, closed: false, error: null } : null,
+    hls: hls ? {
+      dir,
+      masterUrl: hls.masterUrl,
+      playlists: hls.playlists,
+      urls: new Map(),
+      urlsUntil: 0,
+      next: { a: 0, b: 0 },
+      uploaded: 0,
+      lastPlaylist: { a: "", b: "" },
+      masterUploaded: false,
+      busy: false,
+      closed: false,
+      error: null,
+    } : null,
   };
   if (session.hls) {
     addHlsUrls(session, hls.segments);
