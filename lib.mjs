@@ -1,6 +1,6 @@
 // Lógica pura del puente de emisión: sin red ni procesos, para poder probarla con `node --test`.
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 export const DEFAULT_PORT = 8789;
 
 /** Webs desde las que se acepta emitir. Se pueden añadir más con BRIDGE_ORIGINS (separadas por comas). */
@@ -13,6 +13,14 @@ export const DEFAULT_ORIGINS = [
 ];
 
 export const MAX_DESTINATIONS = 5;
+
+/** Sala gratis: el puente trocea el programa (HLS, 2 s) y sube cada trozo a R2 con URLs firmadas por la app. */
+export const HLS_PLAYLIST = "puente.m3u8";
+export const HLS_SEGMENT_PATTERN = "p-%05d.ts";
+export const MAX_HLS_URLS = 600;
+// Tienen que coincidir con las que firma la app (lib/live-switch/bridge-hls.ts): si no, R2 rechaza la subida.
+export const HLS_PLAYLIST_HEADERS = { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-cache, max-age=1" };
+export const HLS_SEGMENT_HEADERS = { "Content-Type": "video/mp2t", "Cache-Control": "public, max-age=86400, immutable" };
 
 /** Calidades que ofrece la app. Bitrate de vídeo en kbps, según las recomendaciones de YouTube. */
 export const PRESETS = {
@@ -53,9 +61,42 @@ export function parseDestination(value) {
   return value.trim();
 }
 
+function httpsUrl(value) {
+  if (typeof value !== "string" || value.length > 4000) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** URLs de subida a R2: [{ seq, url }], cada una para un trozo. */
+export function parseHlsSegments(value) {
+  if (!Array.isArray(value) || value.length > MAX_HLS_URLS) return null;
+  const segments = [];
+  for (const item of value) {
+    const url = httpsUrl(item?.url);
+    if (!Number.isInteger(item?.seq) || item.seq < 0 || !url) return null;
+    segments.push({ seq: item.seq, url });
+  }
+  return segments;
+}
+
+export function parseHls(value) {
+  if (value === undefined || value === null) return { ok: true, hls: null };
+  const playlistUrl = httpsUrl(value.playlistUrl);
+  const segments = parseHlsSegments(value.segments);
+  if (!playlistUrl || !segments || segments.length === 0) return { ok: false };
+  return { ok: true, hls: { playlistUrl, segments } };
+}
+
 export function parseStartBody(body) {
   const urls = Array.isArray(body?.urls) ? body.urls : [];
-  if (urls.length === 0) return { ok: false, error: "destination:empty" };
+  const hls = parseHls(body?.hls);
+  if (!hls.ok) return { ok: false, error: "hls:invalid" };
+  // Sin plataformas vale si hay sala (HLS): se emite solo a la sala propia.
+  if (urls.length === 0 && !hls.hls) return { ok: false, error: "destination:empty" };
   if (urls.length > MAX_DESTINATIONS) return { ok: false, error: "destination:too-many" };
   const clean = [];
   for (const [index, raw] of urls.entries()) {
@@ -65,7 +106,7 @@ export function parseStartBody(body) {
     clean.push(url);
   }
   const preset = PRESETS[body?.preset] ? body.preset : "1080p30";
-  return { ok: true, urls: clean, preset };
+  return { ok: true, urls: clean, preset, hls: hls.hls };
 }
 
 /** Lo que se puede enseñar o registrar: servidor sin la clave. */
@@ -97,13 +138,30 @@ export function encoderArgs(encoder, { fps, videoKbps }) {
   }
 }
 
-/** Una salida por destino con el muxer «tee»: si una plataforma rechaza la clave, las demás siguen. */
-export function teeTarget(urls) {
-  return urls.map((url) => `[f=flv:onfail=ignore:flvflags=no_duration_filesize]${url}`).join("|");
+/**
+ * Una salida por destino con el muxer «tee»: si una plataforma rechaza la clave, las demás siguen.
+ * Con sala, una salida más en trozos HLS de 2 s en la carpeta de trabajo (rutas relativas: FFmpeg se lanza en ella).
+ */
+export function teeTarget(urls, hls = false) {
+  const outputs = urls.map((url) => `[f=flv:onfail=ignore:flvflags=no_duration_filesize]${url}`);
+  if (hls) {
+    outputs.push(`[f=hls:onfail=ignore:hls_time=2:hls_list_size=8:start_number=0:hls_flags=delete_segments+independent_segments+temp_file:hls_segment_filename=${HLS_SEGMENT_PATTERN}]${HLS_PLAYLIST}`);
+  }
+  return outputs.join("|");
+}
+
+/** Nombres de los trozos que cita una lista HLS, en orden. */
+export function playlistSegments(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+}
+
+export function segmentSeq(name) {
+  const match = /^p-(\d{5,})\.ts$/.exec(name);
+  return match ? Number.parseInt(match[1], 10) : null;
 }
 
 /** Argumentos de FFmpeg: lee el programa por la entrada estándar y lo manda a todos los destinos. */
-export function buildFfmpegArgs({ urls, preset, encoder }) {
+export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
   const p = PRESETS[preset] ?? PRESETS["1080p30"];
   return [
     "-hide_banner",
@@ -120,7 +178,7 @@ export function buildFfmpegArgs({ urls, preset, encoder }) {
     ...encoderArgs(encoder, p),
     "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-f", "tee",
-    teeTarget(urls),
+    teeTarget(urls, hls),
   ];
 }
 

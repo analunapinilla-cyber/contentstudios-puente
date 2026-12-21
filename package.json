@@ -1,6 +1,6 @@
 {
   "name": "contentstudios-bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Puente de emisión gratuito de ContentStudios: manda el programa de Realización a YouTube, Twitch, LinkedIn o cualquier RTMP con FFmpeg.",
   "private": true,
   "type": "module",

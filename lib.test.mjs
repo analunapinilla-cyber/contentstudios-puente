@@ -10,6 +10,8 @@ import {
   parseOrigins,
   parseProgress,
   parseStartBody,
+  playlistSegments,
+  segmentSeq,
   redactUrl,
   teeTarget,
 } from "./lib.mjs";
@@ -41,7 +43,7 @@ test("cuerpo de inicio: lista, duplicados y calidad por defecto", () => {
   assert.deepEqual(parseStartBody({ urls: [] }), { ok: false, error: "destination:empty" });
   assert.deepEqual(parseStartBody({ urls: [YT, YT] }), { ok: false, error: "destination:duplicate", index: 1 });
   assert.deepEqual(parseStartBody({ urls: [YT, "ftp://x"] }), { ok: false, error: "destination:invalid", index: 1 });
-  assert.deepEqual(parseStartBody({ urls: [YT, TW], preset: "1080p60" }), { ok: true, urls: [YT, TW], preset: "1080p60" });
+  assert.deepEqual(parseStartBody({ urls: [YT, TW], preset: "1080p60" }), { ok: true, urls: [YT, TW], preset: "1080p60", hls: null });
   assert.equal(parseStartBody({ urls: [YT], preset: "8k" }).preset, "1080p30");
 });
 
@@ -81,4 +83,26 @@ test("los trozos se escriben en orden aunque lleguen desordenados", () => {
   const small = new ChunkQueue(3);
   small.push(5, b("xx"));
   assert.throws(() => small.push(6, b("yy")), /queue:full/);
+});
+
+test("sala: HLS opcional, sin plataformas vale si hay sala", () => {
+  const hls = { playlistUrl: "https://r2.example.com/b/live/x/puente.m3u8?X-Amz-Signature=a", segments: [{ seq: 0, url: "https://r2.example.com/b/live/x/p-00000.ts?s=1" }] };
+  const parsed = parseStartBody({ urls: [], hls });
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.urls, []);
+  assert.equal(parsed.hls.segments.length, 1);
+  assert.deepEqual(parseStartBody({ urls: [] }), { ok: false, error: "destination:empty" });
+  assert.deepEqual(parseStartBody({ urls: [YT], hls: { playlistUrl: "http://inseguro.com/x", segments: hls.segments } }), { ok: false, error: "hls:invalid" });
+  assert.equal(parseStartBody({ urls: [YT] }).hls, null);
+  const args = buildFfmpegArgs({ urls: [YT], preset: "720p30", encoder: "libx264", hls: true });
+  const tee = args.at(-1).split("|");
+  assert.equal(tee.length, 2);
+  assert.match(tee[1], /^\[f=hls:onfail=ignore:hls_time=2:.*hls_segment_filename=p-%05d\.ts\]puente\.m3u8$/);
+});
+
+test("lee los trozos de una lista HLS", () => {
+  const text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\np-00003.ts\n#EXTINF:2.000,\np-00004.ts\n#EXT-X-ENDLIST\n";
+  assert.deepEqual(playlistSegments(text), ["p-00003.ts", "p-00004.ts"]);
+  assert.equal(segmentSeq("p-00004.ts"), 4);
+  assert.equal(segmentSeq("../etc/passwd"), null);
 });

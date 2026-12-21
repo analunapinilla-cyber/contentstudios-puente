@@ -7,22 +7,30 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ChunkQueue,
   DEFAULT_PORT,
+  HLS_PLAYLIST,
+  HLS_PLAYLIST_HEADERS,
+  HLS_SEGMENT_HEADERS,
   VERSION,
   buildFfmpegArgs,
   failedDestinations,
   isAllowedOrigin,
   isLoopbackHost,
+  parseHlsSegments,
   parseOrigins,
   parseProgress,
+  playlistSegments,
   parseStartBody,
   redactUrl,
+  segmentSeq,
 } from "./lib.mjs";
 
 const HOST = process.env.BRIDGE_HOST || "127.0.0.1";
@@ -138,7 +146,69 @@ function publicSession(session) {
       server: redactUrl(url),
       status: session.failed.has(index) ? "failed" : session.state === "live" ? "live" : session.state === "starting" ? "starting" : "ended",
     })),
+    // Sala gratis: hasta qué trozo hay URLs de subida (la app pide más antes de que se acaben).
+    hls: session.hls ? {
+      uploaded: session.hls.uploaded,
+      nextSeq: session.hls.nextSeq,
+      urlsUntil: session.hls.urlsUntil,
+      error: session.hls.error,
+    } : null,
   };
+}
+
+/** PUT a una URL firmada de R2, con reintentos cortos (un trozo dura 2 s: no se puede esperar mucho). */
+async function upload(url, body, headers) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(url, { method: "PUT", headers, body, signal: AbortSignal.timeout(15_000) });
+      if (response.ok) return true;
+      if (response.status === 403) return false; // firma caducada o cabeceras distintas: reintentar no sirve
+    } catch { /* red: se reintenta */ }
+    await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  return false;
+}
+
+/** Sube a R2 los trozos nuevos (en orden) y después la lista, que es lo que leen los espectadores. */
+async function pumpHls(session, final = false) {
+  const hls = session.hls;
+  if (!hls || hls.busy || hls.closed) return;
+  hls.busy = true;
+  try {
+    const text = await readFile(join(hls.dir, HLS_PLAYLIST), "utf8").catch(() => null);
+    if (!text || (text === hls.lastPlaylist && !final)) return;
+    for (const name of playlistSegments(text)) {
+      const seq = segmentSeq(name);
+      if (seq === null || seq < hls.nextSeq) continue;
+      const url = hls.urls.get(seq);
+      if (!url) {
+        hls.error = "hls:no-urls";
+        return;
+      }
+      const body = await readFile(join(hls.dir, name)).catch(() => null);
+      if (!body) continue;
+      if (!(await upload(url, body, HLS_SEGMENT_HEADERS))) {
+        hls.error = "hls:upload";
+        return;
+      }
+      hls.urls.delete(seq);
+      hls.nextSeq = seq + 1;
+      hls.uploaded += 1;
+      hls.error = null;
+    }
+    if (await upload(hls.playlistUrl, text, HLS_PLAYLIST_HEADERS)) hls.lastPlaylist = text;
+    else hls.error = "hls:upload";
+  } finally {
+    hls.busy = false;
+  }
+}
+
+function addHlsUrls(session, segments) {
+  for (const { seq, url } of segments) {
+    if (seq < session.hls.nextSeq) continue;
+    session.hls.urls.set(seq, url);
+    session.hls.urlsUntil = Math.max(session.hls.urlsUntil, seq + 1);
+  }
 }
 
 function finish(session, state, error = null) {
@@ -154,10 +224,22 @@ function finish(session, state, error = null) {
   console.log(`[${session.id}] ${state}${error ? ` (${error})` : ""}`);
 }
 
-function startSession({ urls, preset }) {
+/** Al acabar: la última lista (con #EXT-X-ENDLIST, para que los espectadores vean que terminó) y limpieza local. */
+async function closeHls(session) {
+  const hls = session.hls;
+  clearInterval(hls.timer);
+  while (hls.busy) await new Promise((resolve) => setTimeout(resolve, 100));
+  await pumpHls(session, true);
+  hls.closed = true;
+  await rm(hls.dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+function startSession({ urls, preset, hls }) {
   const id = randomBytes(6).toString("hex");
-  const args = buildFfmpegArgs({ urls, preset, encoder });
-  const ff = spawn(FFMPEG, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const args = buildFfmpegArgs({ urls, preset, encoder, hls: Boolean(hls) });
+  // Con sala, FFmpeg trabaja en una carpeta temporal propia (los trozos HLS se escriben ahí).
+  const dir = hls ? mkdtempSync(join(tmpdir(), "cs-puente-")) : undefined;
+  const ff = spawn(FFMPEG, args, { stdio: ["pipe", "pipe", "pipe"], cwd: dir });
   const session = {
     id,
     secret: randomBytes(18).toString("hex"),
@@ -175,7 +257,13 @@ function startSession({ urls, preset }) {
     failed: new Set(),
     log: "",
     progressText: "",
+    hls: hls ? { dir, playlistUrl: hls.playlistUrl, urls: new Map(), urlsUntil: 0, nextSeq: 0, uploaded: 0, lastPlaylist: "", busy: false, closed: false, error: null } : null,
   };
+  if (session.hls) {
+    addHlsUrls(session, hls.segments);
+    session.hls.timer = setInterval(() => void pumpHls(session), 500);
+    session.hls.timer.unref();
+  }
 
   ff.stdout.setEncoding("utf8");
   ff.stdout.on("data", (text) => {
@@ -196,7 +284,8 @@ function startSession({ urls, preset }) {
       if (!session.failed.has(index)) console.warn(`[${id}] destino ${index + 1} (${redactUrl(urls[index])}) rechazado`);
       session.failed.add(index);
     }
-    if (session.failed.size === urls.length) finish(session, "failed", "destinations:failed");
+    // Si caen todas las plataformas y no hay sala, no queda nada en el aire. Con sala se sigue.
+    if (urls.length > 0 && !session.hls && session.failed.size === urls.length) finish(session, "failed", "destinations:failed");
   });
   ff.stdin.on("error", () => { /* FFmpeg ya salió: lo trata «exit» */ });
   ff.on("error", () => finish(session, "failed", "ffmpeg:missing"));
@@ -204,6 +293,7 @@ function startSession({ urls, preset }) {
     if (session.state === "starting" || session.state === "live") {
       finish(session, code === 0 ? "ended" : "failed", code === 0 ? null : "ffmpeg:exited");
     }
+    if (session.hls) void closeHls(session);
   });
   // Si el navegador deja de mandar (pestaña cerrada, red caída), se corta: no se queda emitiendo una imagen congelada.
   session.watchdog = setInterval(() => {
@@ -212,7 +302,7 @@ function startSession({ urls, preset }) {
   session.watchdog.unref();
 
   sessions.set(id, session);
-  console.log(`[${id}] empieza → ${urls.map(redactUrl).join(", ")}`);
+  console.log(`[${id}] empieza → ${[...urls.map(redactUrl), ...(hls ? ["sala (R2)"] : [])].join(", ")}`);
   return session;
 }
 
@@ -248,14 +338,14 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/streams") {
       if (encoder === null) return send(req, res, 503, { error: "ffmpeg:missing" });
       if (activeCount() >= MAX_SESSIONS) return send(req, res, 409, { error: "bridge:busy" });
-      const body = JSON.parse((await readBody(req, 32 * 1024)).toString("utf8") || "{}");
+      const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}");
       const parsed = parseStartBody(body);
       if (!parsed.ok) return send(req, res, 400, { error: parsed.error, index: parsed.index ?? null });
       const session = startSession(parsed);
       return send(req, res, 201, { ...publicSession(session), secret: session.secret });
     }
 
-    const match = url.pathname.match(/^\/streams\/([a-f0-9]{12})(?:\/chunks\/(\d{1,9}))?$/);
+    const match = url.pathname.match(/^\/streams\/([a-f0-9]{12})(?:\/chunks\/(\d{1,9})|\/(hls-urls))?$/);
     const session = match ? sessions.get(match[1]) : null;
     if (!match) return send(req, res, 404, { error: "not-found" });
     if (!session || !sameSecret(req.headers["x-stream-token"], session.secret)) return send(req, res, 404, { error: "stream:not-found" });
@@ -275,8 +365,15 @@ const server = createServer(async (req, res) => {
       if (session.ff.stdin.writableLength > 96 * 1024 * 1024) finish(session, "failed", "encoder:slow");
       return send(req, res, 204);
     }
-    if (req.method === "GET" && match[2] === undefined) return send(req, res, 200, publicSession(session));
-    if (req.method === "DELETE" && match[2] === undefined) {
+    if (req.method === "PUT" && match[3]) {
+      const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}");
+      const segments = parseHlsSegments(body?.segments);
+      if (!session.hls || !segments) return send(req, res, 400, { error: "hls:invalid" });
+      addHlsUrls(session, segments);
+      return send(req, res, 200, publicSession(session));
+    }
+    if (req.method === "GET" && match[2] === undefined && !match[3]) return send(req, res, 200, publicSession(session));
+    if (req.method === "DELETE" && match[2] === undefined && !match[3]) {
       finish(session, "ended");
       return send(req, res, 200, publicSession(session));
     }
