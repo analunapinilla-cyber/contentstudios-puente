@@ -1,6 +1,6 @@
 // Lógica pura del puente de emisión: sin red ni procesos, para poder probarla con `node --test`.
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.5.0";
 export const DEFAULT_PORT = 8789;
 
 /** Webs desde las que se acepta emitir. Se pueden añadir más con BRIDGE_ORIGINS (separadas por comas). */
@@ -27,6 +27,8 @@ export const PRESETS = {
   "720p30": { width: 1280, height: 720, fps: 30, videoKbps: 4500 },
   "1080p30": { width: 1920, height: 1080, fps: 30, videoKbps: 6000 },
   "1080p60": { width: 1920, height: 1080, fps: 60, videoKbps: 9000 },
+  "2160p30": { width: 3840, height: 2160, fps: 30, videoKbps: 30000 },
+  "2160p60": { width: 3840, height: 2160, fps: 60, videoKbps: 35000 },
 };
 
 export function parseOrigins(env) {
@@ -91,7 +93,15 @@ export function parseHls(value) {
   return { ok: true, hls: { playlistUrl, segments } };
 }
 
+/** El programa por una tarjeta SDI: `{ card: "sdi-0", format: "Hp25" }`. El formato se comprueba luego con los de la tarjeta. */
+function parseCardOutput(body) {
+  const id = sdiNumber(body.card);
+  if (id === null || typeof body.format !== "string" || !/^[\w ]{4}$/.test(body.format)) return { ok: false, error: "card:invalid" };
+  return { ok: true, urls: [], preset: null, hls: null, card: body.card, format: body.format };
+}
+
 export function parseStartBody(body) {
+  if (body?.card !== undefined) return parseCardOutput(body);
   const urls = Array.isArray(body?.urls) ? body.urls : [];
   const hls = parseHls(body?.hls);
   if (!hls.ok) return { ok: false, error: "hls:invalid" };
@@ -176,10 +186,191 @@ export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
     "-map", "0:a:0?",
     "-vf", `scale=${p.width}:${p.height}:force_original_aspect_ratio=decrease,pad=${p.width}:${p.height}:(ow-iw)/2:(oh-ih)/2,fps=${p.fps},format=yuv420p`,
     ...encoderArgs(encoder, p),
+    // Con varias salidas («tee») FFmpeg no pone solo la cabecera del H.264, y sin ella un servidor RTMP estricto rechaza el directo.
+    "-flags", "+global_header",
     "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-f", "tee",
     teeTarget(urls, hls),
   ];
+}
+
+/** Cámaras de red a la vez. Cada una que «recibe» escucha en su propio puerto. */
+export const MAX_INPUTS = 16;
+export const INPUT_PORTS = { rtmp: 1935, srt: 9000 };
+const PULL_PROTOCOLS = ["rtsp:", "rtsps:", "rtmp:", "rtmps:", "srt:"];
+/** De una dirección SRT solo se aceptan estos ajustes; el modo lo pone el puente. */
+const SRT_OPTIONS = ["streamid", "passphrase", "pbkeylen", "latency"];
+
+/** Dirección de una cámara, un dron o un codificador al que hay que conectarse (aquí sí puede llevar usuario y contraseña). */
+export function parseInputUrl(value) {
+  if (typeof value !== "string" || value.length > 1000) return null;
+  const text = value.trim();
+  if (/[\s|\\"'<>]/.test(text)) return null;
+  let url;
+  try { url = new URL(text); } catch { return null; }
+  if (!PULL_PROTOCOLS.includes(url.protocol)) return null;
+  // Los protocolos que no son web se leen sin validar el servidor: se saca a mano.
+  const host = /^[a-z]+:\/\/(?:[^@/]*@)?(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(?:[/?]|$)/i.exec(text);
+  if (!host) return null;
+  if (url.protocol !== "srt:") return text;
+  if (!host[2]) return null;
+  const query = new URLSearchParams(text.split("?")[1] ?? "");
+  const kept = new URLSearchParams({ mode: "caller" });
+  for (const key of SRT_OPTIONS) if (query.get(key)) kept.set(key, query.get(key));
+  return `srt://${host[1]}:${host[2]}?${kept}`;
+}
+
+/** Lo que pide la app: conectarse a una dirección o esperar a que la cámara mande la señal a este ordenador. */
+export function parseInputBody(body) {
+  const transcode = body?.transcode === true;
+  if (body?.mode === "listen") {
+    const { protocol, slot } = body;
+    if (!(protocol in INPUT_PORTS) || !Number.isInteger(slot) || slot < 0 || slot >= MAX_INPUTS) return { ok: false, error: "input:invalid" };
+    const port = INPUT_PORTS[protocol] + slot;
+    return { ok: true, listen: true, port, transcode, url: protocol === "rtmp" ? `rtmp://0.0.0.0:${port}/live/camara` : `srt://0.0.0.0:${port}?mode=listener` };
+  }
+  if (body?.mode === "card") {
+    const known = sdiNumber(body.card) !== null || /^dshow-\d{1,2}$/.test(body.card);
+    return known ? { ok: true, card: body.card } : { ok: false, error: "input:invalid" };
+  }
+  const url = parseInputUrl(body?.url);
+  return url ? { ok: true, listen: false, port: null, transcode, url } : { ok: false, error: "input:invalid" };
+}
+
+/**
+ * Argumentos de FFmpeg para una cámara de red: la entrega al navegador en trozos de una décima, por la salida estándar. Sin
+ * `transcode` la imagen pasa tal cual (no gasta procesador); con él se convierte, para lo que el navegador no sabe leer.
+ */
+export function buildInputArgs({ url, listen, transcode, encoder }) {
+  const protocol = url.split(":")[0];
+  const input = protocol.startsWith("rtsp") ? ["-rtsp_transport", "tcp", "-timeout", "8000000"]
+    : protocol.startsWith("rtmp") ? (listen ? ["-listen", "1"] : ["-rw_timeout", "8000000"])
+    : ["-f", "mpegts"];
+  const video = transcode ? [...encoderArgs(encoder, { fps: 15, videoKbps: 12000 }), "-bf", "0", "-pix_fmt", "yuv420p"] : ["-c:v", "copy"];
+  return [
+    "-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats",
+    "-protocol_whitelist", "rtmp,rtmps,rtsp,rtsps,srt,tcp,udp,rtp,tls,crypto",
+    "-fflags", "+genpts+discardcorrupt",
+    "-analyzeduration", "1500000", "-probesize", "2000000",
+    ...input, "-i", url,
+    "-map", "0:v:0", "-map", "0:a:0?",
+    ...video,
+    ...BROWSER_OUTPUT,
+  ];
+}
+
+/** Cómo se le entrega al navegador: sonido AAC y trozos de una décima por la salida estándar. */
+const BROWSER_OUTPUT = [
+  "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+  "-max_muxing_queue_size", "1024",
+  "-f", "mp4", "-movflags", "+empty_moov+default_base_moof", "-frag_duration", "100000", "-flush_packets", "1", "pipe:1",
+];
+
+/** Las tarjetas DeckLink se llaman «sdi-0», «sdi-1»… en el orden en que las da su controlador. */
+export function sdiNumber(card) {
+  const match = /^sdi-(\d{1,2})$/.exec(typeof card === "string" ? card : "");
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+/** Formatos de salida que tienen sentido para el programa: del HD al 4K. */
+const OUTPUT_WIDTHS = [1280, 1920, 3840];
+
+/** Lo que cuenta `sdi list`, listo para la app. */
+export function parseSdiCards(text) {
+  let found;
+  try { found = JSON.parse(text); } catch { return { driver: false, cards: [] }; }
+  const cards = (found.cards ?? []).map((card) => ({
+    id: `sdi-${card.id}`,
+    name: card.name,
+    input: card.input,
+    formats: card.output.filter((mode) => OUTPUT_WIDTHS.includes(mode.width) && mode.rate[0] / mode.rate[1] <= 61).map((mode) => {
+      const rate = (mode.rate[0] / mode.rate[1]) * (mode.interlaced ? 2 : 1);
+      return { id: mode.id, label: `${mode.height}${mode.interlaced ? "i" : "p"}${Number(rate.toFixed(2))}`, width: mode.width, height: mode.height, rate: mode.rate, interlaced: mode.interlaced };
+    }),
+  }));
+  return { driver: found.driver === true, cards };
+}
+
+/**
+ * Las demás tarjetas de Windows (AJA, Magewell, Bluefish…): las que tienen controlador DirectShow, aunque el navegador no las
+ * enseñe como cámara. De cada una se busca también su sonido. Las de Blackmagic van aparte, por su propio camino.
+ */
+export function parseDirectShow(log) {
+  const devices = [];
+  for (const line of log.split(/\r?\n/)) {
+    const name = /^\[[^\]]+\]\s+"(.+)" \((none|audio|video|audio, video|video, audio)\)\s*$/.exec(line);
+    if (name) { devices.push({ name: name[1], kind: name[2], path: name[1] }); continue; }
+    const path = /^\[[^\]]+\]\s+Alternative name "(.+)"\s*$/.exec(line);
+    if (path && devices.length) devices[devices.length - 1].path = path[1];
+  }
+  const brand = (device) => device.name.toLowerCase().split(/[\s(-]+/).find((word) => word.length > 2);
+  return devices
+    .filter((device) => device.kind !== "audio" && !/blackmagic|decklink|ultrastudio|obs virtual/i.test(device.name))
+    .map((device, index) => {
+      const sound = device.kind.includes("audio") ? device : devices.find((other) => other.kind === "audio" && brand(other) === brand(device));
+      return { id: `dshow-${index}`, name: device.name, video: device.path, audio: sound?.path ?? null };
+    });
+}
+
+/**
+ * Argumentos de FFmpeg para una tarjeta. Con `device` (DirectShow) la abre FFmpeg; sin él, la señal le llega sin comprimir de
+ * nuestro programa `sdi`, que cambia «@deinterlace,» por el filtro que pida esa señal.
+ */
+export function buildCardInputArgs({ device, encoder }) {
+  const input = device
+    ? ["-f", "dshow", "-rtbufsize", "512M", "-audio_buffer_size", "50", "-i", `video=${device.video}${device.audio ? `:audio=${device.audio}` : ""}`]
+    : ["-f", "matroska", "-probesize", "32", "-analyzeduration", "0", "-i", "pipe:0"];
+  // Sin tarjeta gráfica, comprimir 4K en directo no da: se queda en 1080.
+  const size = encoder === "libx264" ? "scale='trunc(min(1920,iw*sar)/2)*2':-2,setsar=1" : "scale='trunc(iw*sar/2)*2':ih,setsar=1";
+  return [
+    "-hide_banner", "-loglevel", "warning", ...(device ? ["-nostdin"] : []), "-nostats",
+    ...input,
+    "-map", "0:v:0", "-map", "0:a:0?",
+    "-vf", `${device ? "bwdif=send_field:auto:interlaced," : "@deinterlace,"}${size}`,
+    ...encoderArgs(encoder, { fps: 15, videoKbps: 25000 }), "-bf", "0", "-pix_fmt", "yuv420p",
+    ...(encoder === "libx264" ? ["-preset", "ultrafast"] : []),
+    ...BROWSER_OUTPUT,
+  ];
+}
+
+/** Argumentos de FFmpeg para sacar el programa por una tarjeta: lo deja sin comprimir, con el tamaño y la cadencia exactos. */
+export function buildCardOutputArgs({ width, height, rate, interlaced }) {
+  const cadence = `${rate[0] * (interlaced ? 2 : 1)}/${rate[1]}`;
+  return [
+    "-hide_banner", "-loglevel", "warning", "-nostats",
+    "-fflags", "+genpts+discardcorrupt", "-thread_queue_size", "1024",
+    // La cabecera ya dice qué lleva: sin esto tardaría cinco segundos en arrancar.
+    "-analyzeduration", "300000", "-probesize", "1000000",
+    "-i", "pipe:0",
+    "-map", "0:v:0", "-map", "0:a:0?",
+    "-vf", `scale=${width}:${height}:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=${cadence}:start_time=0,${interlaced ? "interlace=tff," : ""}format=uyvy422`,
+    "-af", "aresample=async=1:first_pts=0",
+    "-c:v", "rawvideo", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+    "-allow_raw_vfw", "1", "-f", "matroska", "-live", "1", "-flush_packets", "1", "pipe:1",
+  ];
+}
+
+/** La última línea completa que cuenta `sdi play` (cuántas imágenes van, cuántas ha tenido que repetir…). */
+export function parseCardProgress(text) {
+  const line = text.split("\n").slice(0, -1).at(-1);
+  try { return line ? JSON.parse(line) : null; } catch { return null; }
+}
+
+/** Lo que dice `sdi` al no poder seguir, en palabras de la app. */
+export function cardError(log) {
+  const reason = /sdi: ([a-z-]+)/.exec(log)?.[1];
+  if (["driver-missing", "card-missing", "card-busy", "no-signal"].includes(reason)) return `card:${reason.replace("card-", "")}`;
+  return /Could not run graph|already in use/i.test(log) ? "card:busy" : null;
+}
+
+/** Direcciones de este ordenador en la red local, para escribirlas en la cámara o el dron. */
+export function lanAddresses(interfaces) {
+  const found = [];
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (/^(docker|veth|br-|vmnet|vboxnet|utun|tun|tap)/i.test(name)) continue;
+    for (const item of list ?? []) if (item.family === "IPv4" && !item.internal && !item.address.startsWith("169.254.")) found.push(item.address);
+  }
+  return [...new Set(found)];
 }
 
 /** Lee los bloques «clave=valor» de `-progress` y devuelve el último completo. */

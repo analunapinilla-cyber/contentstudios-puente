@@ -1,15 +1,16 @@
-# Fabrica los instaladores (Windows, Mac Apple, Mac Intel) y los publica como «Release».
+# Fabrica los instaladores (Windows, Mac Apple, Mac Intel), los abre en un equipo de verdad de cada clase y, si van, los publica como «Release».
 # En repositorios públicos GitHub no cobra ni los minutos ni las descargas.
 name: Publicar instaladores
 
 on:
   push:
-    branches: [main]
+    branches: [main, prueba]
     paths:
       - server.mjs
       - lib.mjs
       - package.json
       - instaladores/**
+      - sdi/**
       - .github/workflows/publicar.yml
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publicar:
+  fabricar:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -35,6 +36,49 @@ jobs:
 
       - name: Fabricar instaladores
         run: bash instaladores/build-installers.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instaladores
+          path: dist/*.zip
+          compression-level: 0
+          retention-days: 3
+
+  probar:
+    needs: fabricar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, zip: ContentStudios-Puente-Mac-Apple, exe: ./contentstudios-puente }
+          - { os: macos-15-intel, zip: ContentStudios-Puente-Mac-Intel, exe: ./contentstudios-puente }
+          - { os: windows-latest, zip: ContentStudios-Puente-Windows, exe: "./ContentStudios Puente.exe" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: codigo
+      - uses: actions/download-artifact@v4
+        with:
+          name: instaladores
+      - name: Abrir el puente y usarlo
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null; then unzip -q "${{ matrix.zip }}.zip"; else powershell -Command "Expand-Archive '${{ matrix.zip }}.zip' ."; fi
+          cd "ContentStudios Puente"
+          bash ../codigo/instaladores/probar.sh "${{ matrix.exe }}"
+
+  publicar:
+    needs: probar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: instaladores
+          path: dist
 
       - name: Publicar
         env:

@@ -9,14 +9,21 @@ LICENCIAS DE ESTE PAQUETE
    FFmpeg es software libre de los desarrolladores de FFmpeg (https://ffmpeg.org).
    Esta copia es una compilación estática sin modificar, distribuida bajo la
    Licencia Pública General de GNU, versión 3 (GPL-3.0): ver GPL-3.0.txt.
-   Procedencia de la compilación: https://github.com/eugeneware/ffmpeg-static
-   (versión «b6.1.1»), que recoge las compilaciones de https://www.gyan.dev/ffmpeg/builds/
-   (Windows), https://www.osxexperts.net (Mac) y https://johnvansickle.com/ffmpeg/ (Linux).
+   Procedencia de la compilación:
+   - Windows: https://github.com/eugeneware/ffmpeg-static (versión «b6.1.1»), que recoge
+     la de https://www.gyan.dev/ffmpeg/builds/.
+   - Mac: https://github.com/jellyfin/jellyfin-ffmpeg (versión «7.1.4-3», variante GPL),
+     con su código fuente en ese mismo repositorio.
    Código fuente de FFmpeg: https://ffmpeg.org/download.html#get-sources
    Si quieres el código fuente exacto de esta copia, escríbenos desde el Centro de
    ayuda de ContentStudios o abre una incidencia en el repositorio de arriba y te lo
    enviamos (oferta válida durante 3 años).
    El puente usa FFmpeg como un programa aparte: no lo modifica ni lo enlaza.
 
-3) Bun (el motor que ejecuta el puente dentro del mismo archivo)
+3) Tarjetas SDI (archivo «sdi» / «sdi.exe»)
+   © ContentStudios. Usa la interfaz pública de las tarjetas de Blackmagic Design
+   (© Blackmagic Design, licencia Boost 1.0). No incluye su controlador: se descarga
+   gratis de https://www.blackmagicdesign.com/es/support (Desktop Video).
+
+4) Bun (el motor que ejecuta el puente dentro del mismo archivo)
    © Oven, licencia MIT: https://github.com/oven-sh/bun/blob/main/LICENSE.md

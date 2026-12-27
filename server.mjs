@@ -5,11 +5,11 @@
 //   Modo local (por defecto): escucha solo en este ordenador (127.0.0.1), como hace vMix.
 //   Modo servidor: BRIDGE_HOST=0.0.0.0 y BRIDGE_TOKEN obligatorio (ver README.md).
 
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdtempSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,17 +19,29 @@ import {
   HLS_PLAYLIST,
   HLS_PLAYLIST_HEADERS,
   HLS_SEGMENT_HEADERS,
+  INPUT_PORTS,
+  MAX_INPUTS,
   VERSION,
+  buildCardInputArgs,
+  buildCardOutputArgs,
   buildFfmpegArgs,
+  buildInputArgs,
+  cardError,
   failedDestinations,
   isAllowedOrigin,
   isLoopbackHost,
+  lanAddresses,
+  parseCardProgress,
+  parseDirectShow,
   parseHlsSegments,
+  parseInputBody,
   parseOrigins,
   parseProgress,
+  parseSdiCards,
   playlistSegments,
   parseStartBody,
   redactUrl,
+  sdiNumber,
   segmentSeq,
 } from "./lib.mjs";
 
@@ -47,22 +59,21 @@ if (!isLoopbackHost(HOST) && TOKEN.length < 16) {
   process.exit(1);
 }
 
-/**
- * FFmpeg: el que indique FFMPEG_PATH, uno junto al puente o el del sistema.
- * En el instalador (un solo ejecutable) va al lado del programa; con `node server.mjs`, en bin/.
- */
-function findFfmpeg() {
-  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+/** Un programa que acompaña al puente: en el instalador va a su lado; con `node server.mjs`, en bin/. */
+function findBeside(name) {
   const folders = [dirname(process.execPath), join(dirname(process.execPath), "bin"), join(here, "bin")];
   for (const folder of folders) {
-    for (const name of ["ffmpeg.exe", "ffmpeg"]) {
-      const local = join(folder, name);
+    for (const file of [`${name}.exe`, name]) {
+      const local = join(folder, file);
       if (existsSync(local) && !local.startsWith("/$bunfs")) return local;
     }
   }
-  return "ffmpeg";
+  return null;
 }
-const FFMPEG = findFfmpeg();
+/** FFmpeg: el que indique FFMPEG_PATH, uno junto al puente o el del sistema. */
+const FFMPEG = process.env.FFMPEG_PATH || findBeside("ffmpeg") || "ffmpeg";
+/** El programa que habla con las tarjetas SDI (bridge/sdi). Sin él, todo lo demás funciona igual. */
+const SDI = process.env.SDI_PATH || findBeside("sdi");
 
 /** Prueba de verdad cada codificador por hardware (que FFmpeg lo tenga no basta: hace falta la tarjeta). */
 function detectEncoder() {
@@ -81,6 +92,9 @@ function detectEncoder() {
 }
 
 const encoder = detectEncoder();
+/** ¿Este FFmpeg sabe recibir SRT? (No todos lo llevan.) */
+const hasSrt = encoder !== null && /^\s*srt\s*$/m.test(spawnSync(FFMPEG, ["-hide_banner", "-protocols"], { encoding: "utf8" }).stdout ?? "");
+const inputs = new Set();
 const sessions = new Map();
 
 function corsHeaders(req) {
@@ -137,6 +151,7 @@ function publicSession(session) {
     id: session.id,
     state: session.state,
     preset: session.preset,
+    card: session.card,
     encoder: session.encoder,
     startedAt: session.liveAt,
     error: session.error,
@@ -234,17 +249,35 @@ async function closeHls(session) {
   await rm(hls.dir, { recursive: true, force: true }).catch(() => undefined);
 }
 
-function startSession({ urls, preset, hls }) {
+/** Salida de un programa que termina solo (las listas de tarjetas). */
+function output(file, args) {
+  return new Promise((resolve) => execFile(file, args, { timeout: 8_000, windowsHide: true }, (_error, stdout, stderr) => resolve({ stdout, stderr })));
+}
+
+/** Las tarjetas de vídeo de este ordenador, con señal de entrada o de salida. */
+async function findCards() {
+  const [sdi, others] = await Promise.all([
+    SDI ? output(SDI, ["list"]).then(({ stdout }) => parseSdiCards(stdout)) : { driver: false, cards: [] },
+    process.platform === "win32" ? output(FFMPEG, ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).then(({ stderr }) => parseDirectShow(stderr)) : [],
+  ]);
+  return { driver: sdi.driver, cards: sdi.cards, devices: others };
+}
+
+/** Con `card`, el programa sale por una tarjeta en vez de por internet: `sdi` recibe la imagen de FFmpeg y la saca al compás de la tarjeta. */
+function startSession({ urls, preset, hls, card, format }) {
   const id = randomBytes(6).toString("hex");
-  const args = buildFfmpegArgs({ urls, preset, encoder, hls: Boolean(hls) });
   // Con sala, FFmpeg trabaja en una carpeta temporal propia (los trozos HLS se escriben ahí).
   const dir = hls ? mkdtempSync(join(tmpdir(), "cs-puente-")) : undefined;
-  const ff = spawn(FFMPEG, args, { stdio: ["pipe", "pipe", "pipe"], cwd: dir });
+  const [program, args] = card
+    ? [SDI, ["play", String(sdiNumber(card)), format.id, "--", FFMPEG, ...buildCardOutputArgs(format)]]
+    : [FFMPEG, buildFfmpegArgs({ urls, preset, encoder, hls: Boolean(hls) })];
+  const ff = spawn(program, args, { stdio: ["pipe", "pipe", "pipe"], cwd: dir });
   const session = {
     id,
     secret: randomBytes(18).toString("hex"),
     urls,
     preset,
+    card: card ?? null,
     encoder,
     ff,
     queue: new ChunkQueue(),
@@ -268,13 +301,14 @@ function startSession({ urls, preset, hls }) {
   ff.stdout.setEncoding("utf8");
   ff.stdout.on("data", (text) => {
     session.progressText = (session.progressText + text).slice(-4000);
-    const progress = parseProgress(session.progressText);
+    const line = card ? parseCardProgress(session.progressText) : null;
+    const progress = card ? line && { fps: format.rate[0] / format.rate[1], kbps: 0, speed: 1, dropped: line.repeated + line.dropped, outTimeMs: line.frames } : parseProgress(session.progressText);
     if (!progress) return;
     session.progress = progress;
     if (session.state === "starting" && progress.outTimeMs > 0) {
       session.state = "live";
       session.liveAt = Date.now();
-      console.log(`[${id}] en el aire (${encoder}, ${preset})`);
+      console.log(`[${id}] en el aire (${card ? `${card}, ${format.label}` : `${encoder}, ${preset}`})`);
     }
   });
   ff.stderr.setEncoding("utf8");
@@ -291,7 +325,7 @@ function startSession({ urls, preset, hls }) {
   ff.on("error", () => finish(session, "failed", "ffmpeg:missing"));
   ff.on("exit", (code) => {
     if (session.state === "starting" || session.state === "live") {
-      finish(session, code === 0 ? "ended" : "failed", code === 0 ? null : "ffmpeg:exited");
+      finish(session, code === 0 ? "ended" : "failed", code === 0 ? null : (card && cardError(session.log)) || "ffmpeg:exited");
     }
     if (session.hls) void closeHls(session);
   });
@@ -302,12 +336,44 @@ function startSession({ urls, preset, hls }) {
   session.watchdog.unref();
 
   sessions.set(id, session);
-  console.log(`[${id}] empieza → ${[...urls.map(redactUrl), ...(hls ? ["sala (R2)"] : [])].join(", ")}`);
+  console.log(`[${id}] empieza → ${[...urls.map(redactUrl), ...(hls ? ["sala (R2)"] : []), ...(card ? [card] : [])].join(", ")}`);
   return session;
 }
 
+/**
+ * Una cámara de red (dron, codificador, cámara IP) o una tarjeta: la respuesta es el propio vídeo, que dura lo que dure la señal. Si la app
+ * corta la petición, se cierra FFmpeg; si la señal se va, se acaba la respuesta y la app vuelve a pedirla.
+ */
+function openInput(req, res, parsed, device) {
+  const sdi = parsed.card && !device;
+  const args = parsed.card ? buildCardInputArgs({ device, encoder }) : buildInputArgs({ ...parsed, encoder });
+  const ff = spawn(sdi ? SDI : FFMPEG, sdi ? ["capture", String(sdiNumber(parsed.card)), "--", FFMPEG, ...args] : args, { stdio: ["ignore", "pipe", "pipe"] });
+  inputs.add(ff);
+  let log = "";
+  const begin = () => { if (!res.headersSent) res.writeHead(200, { ...corsHeaders(req), "Content-Type": "video/mp4", "Cache-Control": "no-store" }); };
+  // Esperando a que la cámara mande señal puede pasar un buen rato: la app sabe ya que el puerto está abierto.
+  if (parsed.listen) { begin(); res.flushHeaders(); }
+  ff.stdout.on("data", (chunk) => {
+    begin();
+    if (!res.write(chunk)) { ff.stdout.pause(); res.once("drain", () => ff.stdout.resume()); }
+  });
+  ff.stderr.setEncoding("utf8");
+  ff.stderr.on("data", (text) => { log = (log + text).slice(-4000); });
+  const end = () => {
+    inputs.delete(ff);
+    if (res.writableEnded) return;
+    if (res.headersSent) { res.end(); return; }
+    send(req, res, 502, { error: parsed.card ? cardError(log) ?? "input:unreachable" : /401|unauthorized|authorization/i.test(log) ? "input:password" : /in use/i.test(log) ? "input:port" : "input:unreachable" });
+  };
+  ff.on("error", end);
+  // «close» y no «exit»: antes hay que entregar lo último que ha escrito.
+  ff.on("close", end);
+  res.on("close", () => { if (ff.exitCode === null) ff.kill("SIGKILL"); });
+  console.log(parsed.card ? `[tarjeta] entra ${device?.name ?? parsed.card}` : `[cámara] ${parsed.listen ? `espera señal en el puerto ${parsed.port}` : `conecta con ${redactUrl(parsed.url)}`}`);
+}
+
 function activeCount() {
-  return [...sessions.values()].filter((session) => session.state === "starting" || session.state === "live").length;
+  return [...sessions.values()].filter((session) => !session.card && (session.state === "starting" || session.state === "live")).length;
 }
 
 const server = createServer(async (req, res) => {
@@ -326,6 +392,9 @@ const server = createServer(async (req, res) => {
         mode: isLoopbackHost(HOST) ? "local" : "server",
         needsToken: TOKEN.length > 0,
         busy: activeCount() >= MAX_SESSIONS,
+        // Cámaras de red: solo en el ordenador del realizador, nunca en un servidor abierto a internet.
+        inputs: isLoopbackHost(HOST) && encoder !== null,
+        cards: isLoopbackHost(HOST) && encoder !== null && SDI !== null,
       });
     }
 
@@ -335,12 +404,47 @@ const server = createServer(async (req, res) => {
       return send(req, res, 401, { error: "token:invalid" });
     }
 
+    // Las cámaras de red y las tarjetas dan acceso a este ordenador y a su red: solo en local y solo la app de verdad (las webs de prueba no).
+    const trusted = isLoopbackHost(HOST) && ORIGINS.includes(origin);
+
+    if (url.pathname === "/cards" && req.method === "GET") {
+      if (!trusted) return send(req, res, 403, { error: "origin:not-allowed" });
+      const { driver, cards, devices } = await findCards();
+      return send(req, res, 200, { driver, cards: [...cards, ...devices.map(({ id, name }) => ({ id, name, input: true, formats: [] }))] });
+    }
+
+    if (url.pathname === "/inputs") {
+      if (!trusted) return send(req, res, 403, { error: "origin:not-allowed" });
+      if (encoder === null) return send(req, res, 503, { error: "ffmpeg:missing" });
+      if (req.method === "GET") return send(req, res, 200, { addresses: lanAddresses(networkInterfaces()), ports: INPUT_PORTS, srt: hasSrt, active: inputs.size });
+      if (req.method !== "POST") return send(req, res, 405, { error: "method" });
+      if (inputs.size >= MAX_INPUTS) return send(req, res, 409, { error: "input:too-many" });
+      const parsed = parseInputBody(JSON.parse((await readBody(req, 16 * 1024)).toString("utf8") || "{}"));
+      if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
+      if (parsed.card) {
+        if (parsed.card.startsWith("sdi-") && !SDI) return send(req, res, 400, { error: "card:missing" });
+        const device = parsed.card.startsWith("dshow-") ? (await findCards()).devices.find(({ id }) => id === parsed.card) : null;
+        if (device === undefined) return send(req, res, 400, { error: "card:missing" });
+        return openInput(req, res, parsed, device);
+      }
+      if (parsed.url.startsWith("srt:") && !hasSrt) return send(req, res, 400, { error: "input:no-srt" });
+      return openInput(req, res, parsed);
+    }
+
     if (req.method === "POST" && url.pathname === "/streams") {
       if (encoder === null) return send(req, res, 503, { error: "ffmpeg:missing" });
-      if (activeCount() >= MAX_SESSIONS) return send(req, res, 409, { error: "bridge:busy" });
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}");
       const parsed = parseStartBody(body);
       if (!parsed.ok) return send(req, res, 400, { error: parsed.error, index: parsed.index ?? null });
+      if (parsed.card) {
+        if (!trusted) return send(req, res, 403, { error: "origin:not-allowed" });
+        const format = (await findCards()).cards.find(({ id }) => id === parsed.card)?.formats.find(({ id }) => id === parsed.format);
+        if (!format) return send(req, res, 400, { error: "card:missing" });
+        if ([...sessions.values()].some((session) => session.card === parsed.card && (session.state === "starting" || session.state === "live"))) return send(req, res, 409, { error: "card:busy" });
+        const session = startSession({ ...parsed, format });
+        return send(req, res, 201, { ...publicSession(session), secret: session.secret });
+      }
+      if (activeCount() >= MAX_SESSIONS) return send(req, res, 409, { error: "bridge:busy" });
       const session = startSession(parsed);
       return send(req, res, 201, { ...publicSession(session), secret: session.secret });
     }
@@ -393,6 +497,7 @@ server.listen(PORT, HOST, () => {
 
 function shutdown() {
   for (const session of sessions.values()) finish(session, "ended");
+  for (const ff of inputs) ff.kill("SIGKILL");
   setTimeout(() => process.exit(0), 1_500).unref();
   server.close();
 }

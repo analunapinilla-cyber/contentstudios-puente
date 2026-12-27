@@ -1,6 +1,6 @@
 # ContentStudios · Puente de emisión
 
-Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores. No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario.
+Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores. También recibe **cámaras de red** (drones, codificadores, cámaras IP por RTMP, SRT o RTSP) y usa las **tarjetas SDI y HDMI** de Blackmagic para meter cámaras y sacar el programa. No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario. Solo las tarjetas SDI piden aparte su controlador gratuito, Desktop Video.
 
 ## Descargar
 
@@ -24,7 +24,7 @@ El puente solo escucha en tu propio ordenador (`127.0.0.1`) y solo atiende a la 
 
 ## Código
 
-Este repositorio contiene todo el código del puente (`server.mjs` y `lib.mjs`, sin dependencias). Cada cambio en `main` vuelve a fabricar y publicar los instaladores de forma automática. Cómo funciona por dentro, el modo servidor (Docker) y la API: [docs/DESARROLLO.md](docs/DESARROLLO.md).
+Este repositorio contiene todo el código del puente (`server.mjs` y `lib.mjs`, sin dependencias, y `sdi/`, que habla con las tarjetas). Cada cambio en `main` fabrica los instaladores, los abre en Windows y en Mac de verdad (Apple e Intel) y, si van bien, los publica. Cómo funciona por dentro, el modo servidor (Docker) y la API: [docs/DESARROLLO.md](docs/DESARROLLO.md).
 
 ## Licencias
 

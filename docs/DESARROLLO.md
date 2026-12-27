@@ -29,6 +29,29 @@ Si Chrome pregunta si la web puede conectarse a otras apps o dispositivos de tu 
 
 **Si sale «el equipo no da abasto»:** baja a 720p o cierra programas pesados. Con tarjeta gráfica casi nunca pasa.
 
+## Cámaras de red (desde la 1.4.0)
+
+En Realización, **Añadir › Dron o cámara de red**. El puente recibe la señal y se la da al navegador con menos de medio segundo de margen:
+
+- **Me la manda**: el dron, la cámara o la app escribe `rtmp://<este ordenador>:1935/live/camara` (o `srt://<este ordenador>:9000`). Cada cámara más usa el puerto siguiente (1936, 1937…; 9001, 9002…). La primera vez, el cortafuegos pregunta: hay que permitirlo en redes privadas.
+- **Me conecto**: se pega la dirección de la cámara (`rtsp://`, `rtmp://` o `srt://`).
+- El vídeo H.264 pasa sin convertir (no gasta procesador). H.265 y otros formatos se convierten solos.
+- SRT: en Windows y, desde la 1.5.0, también en Mac.
+- Solo funciona con el puente en el ordenador del realizador y desde la app de verdad: nunca en un servidor ni desde las webs de prueba, porque da acceso a la red local.
+- NDI entra con NDI Webcam Input y las capturadoras USB, solas: aparecen como «Cámara de este ordenador», sin puente.
+
+## Tarjetas SDI y HDMI (desde la 1.5.0)
+
+En Realización, **Añadir › Tarjeta SDI o HDMI** (y **Más › Programa por tarjeta SDI**). El navegador no ve estas tarjetas; el puente habla con ellas con un programa propio y pequeño, `sdi` (código en `sdi`):
+
+- **Blackmagic** (DeckLink, UltraStudio, Intensity), en Windows, Mac y Linux: entrada y salida. Solo hace falta su controlador gratuito, Desktop Video 12 o posterior. El formato de entrada se reconoce solo, también entrelazado; la salida se elige, de 720p50 a 4K.
+- **Otras marcas** (AJA, Magewell, Bluefish…), solo en Windows y solo entrada: las que tengan controlador DirectShow, aunque el navegador no las enseñe.
+- La señal llega sin comprimir de la tarjeta a FFmpeg (Matroska por una tubería). Hacia fuera, igual al revés: `sdi` la saca al compás del reloj de la tarjeta y corrige la diferencia con el del navegador quitando o repitiendo imagen y sonido a la vez. Retraso, alrededor de medio segundo.
+- `decklink.h` es lo justo de la interfaz pública de Blackmagic (licencia Boost, se puede repartir). El FFmpeg oficial con DeckLink no se puede distribuir: por eso no se usa.
+- Para probar sin tarjeta: `SDI_PATH` apunta a otro programa y en Linux se puede poner delante una `libDeckLinkAPI.so` simulada con `LD_LIBRARY_PATH`.
+
+**4K:** con el programa en 4K se puede emitir a 2160p30 (30 Mbps) o 2160p60 (35 Mbps). Hace falta tarjeta gráfica y subida de sobra.
+
 ## Instaladores (Windows, Mac Apple, Mac Intel)
 
 ```bash
@@ -93,6 +116,7 @@ Notas:
 | `BRIDGE_TOKEN` | — | Clave para el modo servidor. |
 | `BRIDGE_ORIGINS` | — | Webs extra autorizadas, separadas por comas (ya van contentstudios.app, www, beta, sus previews de Vercel y localhost:3000). |
 | `BRIDGE_ENCODER` | automático | Fuerza un codificador: `libx264`, `h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_videotoolbox`. |
+| `SDI_PATH` | `bin/sdi` | Ruta al programa de las tarjetas SDI. Sin él, todo lo demás funciona igual. |
 | `BRIDGE_MAX_SESSIONS` | 1 local / 3 servidor | Emisiones a la vez. |
 | `FFMPEG_PATH` | `bin/ffmpeg` o el del sistema | Ruta a FFmpeg. |
 
@@ -102,6 +126,9 @@ Notas:
 | --- | --- | --- |
 | `GET` | `/health` | Versión, si hay FFmpeg, codificador, modo, si pide clave y si está ocupado. |
 | `POST` | `/streams` | `{ urls: string[], preset: "720p30" \| "1080p30" \| "1080p60" }` → sesión + `secret`. |
+| `GET` | `/cards` | Tarjetas de vídeo de este ordenador, con sus formatos de salida. |
+| `POST` | `/streams` | `{ card, format }` → el programa sale por una tarjeta (los trozos se mandan igual). |
+| `POST` | `/inputs` | `{ mode: "card", card }` → la cámara de una tarjeta, como vídeo. |
 | `PUT` | `/streams/:id/chunks/:seq` | Un trozo del `MediaRecorder` (cabecera `X-Stream-Token: secret`). Se escriben en orden aunque lleguen desordenados. |
 | `GET` | `/streams/:id` | Estado, destinos (sin clave), fps y velocidad de FFmpeg. |
 | `DELETE` | `/streams/:id` | Termina la emisión. |

@@ -25,6 +25,11 @@ no lleva firma de Apple de pago:
 Si Chrome pregunta si la web puede conectarse a otras aplicaciones o dispositivos de
 este equipo, pulsa «Permitir».
 
+TARJETAS SDI Y HDMI
+Con una DeckLink, UltraStudio o Intensity de Blackmagic, instala su programa gratuito
+«Desktop Video» y abre el puente: sus entradas salen en Añadir › Tarjeta SDI o HDMI, y el
+programa puede salir por ellas en Más › Programa por tarjeta SDI.
+
 CONSEJOS
 - Subida necesaria por cada plataforma: ~5 Mbps (720p), ~6 Mbps (1080p30), ~10 Mbps (1080p60).
 - El puente usa el codificador de vídeo del Mac (VideoToolbox) y apenas carga el equipo.
