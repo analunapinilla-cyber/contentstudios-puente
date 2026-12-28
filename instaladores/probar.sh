@@ -38,8 +38,8 @@ receive rtmp flv "rtmp://127.0.0.1:1935/live/camara"
 # Una cámara robotizada que contesta: se encuentra, se mueve y va a una posición.
 node "$(dirname "$0")/camara-de-mentira.mjs" 5678 > ../camara.log &
 CAMERA=$!
-sleep 2
-ptz() { curl -fs -H "$ORIGIN" -d "{\"host\":\"127.0.0.1\",\"protocol\":\"visca-tcp\",\"port\":5678,$1}" "$URL/ptz" >/dev/null || fail "la cámara robotizada no obedece ($1)"; }
+for _ in $(seq 30); do grep -q lista ../camara.log && break; sleep 1; done
+ptz() { curl -fs -H "$ORIGIN" -d "{\"host\":\"127.0.0.1\",\"protocol\":\"visca-tcp\",\"port\":5678,$1}" "$URL/ptz" >/dev/null || { cat ../camara.log; fail "la cámara robotizada no obedece ($1)"; }; }
 ptz '"do":"move","pan":0.5,"tilt":0,"zoom":0'
 sleep 2 # sin más órdenes, se para sola
 ptz '"do":"go","slot":2'

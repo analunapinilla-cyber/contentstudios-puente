@@ -433,6 +433,7 @@ function openInput(req, res, parsed, device) {
 /** Conexiones abiertas con cámaras robotizadas, para no abrir una por cada orden. Se cierran solas al minuto. */
 const ptzLinks = new Map();
 const PTZ_REPLY_MS = 900;
+const PTZ_OPEN_MS = 1500;
 
 /** Habla VISCA por UDP o TCP. `ask` espera respuesta; si no la hay, falla. */
 function viscaLink(host, protocol, port) {
@@ -451,15 +452,19 @@ function viscaLink(host, protocol, port) {
   const socket = tcp ? connect({ host, port }) : createSocket("udp4");
   const close = () => {
     clearTimeout(timer);
-    ptzLinks.delete(key);
+    clearTimeout(opening);
+    // La que se cierra puede ser una vieja, con otra ya abierta en su lugar.
+    if (ptzLinks.get(key) === link) ptzLinks.delete(key);
     for (const done of [...waiting]) done(false);
     try { if (tcp) socket.destroy(); else socket.close(); } catch { /* ya cerrada */ }
   };
   if (tcp) { socket.setNoDelay(true); socket.on("data", heard); socket.on("close", close); } else socket.on("message", (data, from) => { if (from.address === host) heard(data); });
   socket.on("error", close);
-  // Hasta que no conecta se guarda: en Windows, lo escrito antes se pierde y la cámara no hacía caso a la primera orden.
+  // Hasta que no conecta se guarda: en Windows, lo escrito antes se puede perder y la cámara no hacía caso a la primera orden. Si tarda, se
+  // deja: órdenes viejas llegando de golpe al encenderse la cámara la moverían sola.
   let early = tcp ? [] : null;
-  if (tcp) socket.once("connect", () => { const held = early; early = null; for (const bytes of held) socket.write(bytes); });
+  const opening = tcp ? setTimeout(close, PTZ_OPEN_MS) : null;
+  if (tcp) socket.once("connect", () => { clearTimeout(opening); const held = early; early = null; for (const bytes of held) socket.write(bytes); });
   const write = (bytes) => { if (early) early.push(bytes); else if (tcp) socket.write(bytes); else socket.send(bytes, port, host, (error) => { if (error) close(); }); };
   const link = {
     touch() { clearTimeout(timer); timer = setTimeout(close, 60_000); timer.unref(); },
