@@ -38,7 +38,7 @@ En Realización, **Añadir › Dron o cámara de red**. El puente recibe la señ
 - El vídeo H.264 pasa sin convertir (no gasta procesador). H.265 y otros formatos se convierten solos.
 - SRT: en Windows y, desde la 1.5.0, también en Mac.
 - Solo funciona con el puente en el ordenador del realizador y desde la app de verdad: nunca en un servidor ni desde las webs de prueba, porque da acceso a la red local.
-- NDI entra con NDI Webcam Input y las capturadoras USB, solas: aparecen como «Cámara de este ordenador», sin puente.
+- Las capturadoras USB entran solas, sin puente: aparecen como «Cámara de este ordenador». NDI, más abajo.
 
 ## Tarjetas SDI y HDMI (desde la 1.5.0)
 
@@ -49,6 +49,19 @@ En Realización, **Añadir › Tarjeta SDI o HDMI** (y **Más › Programa por t
 - La señal llega sin comprimir de la tarjeta a FFmpeg (Matroska por una tubería). Hacia fuera, igual al revés: `sdi` la saca al compás del reloj de la tarjeta y corrige la diferencia con el del navegador quitando o repitiendo imagen y sonido a la vez. Retraso, alrededor de medio segundo.
 - `decklink.h` es lo justo de la interfaz pública de Blackmagic (licencia Boost, se puede repartir). El FFmpeg oficial con DeckLink no se puede distribuir: por eso no se usa.
 - Para probar sin tarjeta: `SDI_PATH` apunta a otro programa y en Linux se puede poner delante una `libDeckLinkAPI.so` simulada con `LD_LIBRARY_PATH`.
+
+## NDI (desde la 1.8.0)
+
+En Realización, **Añadir › NDI, dron o cámara de red**: las señales NDI de la red salen solas en la lista. Y en **Salidas**, «Programa por NDI» ofrece el programa a los demás con el nombre `ContentStudios`.
+
+- Hace falta la biblioteca de NDI, gratis, que instala cada persona con el instalador oficial ([Windows](https://ndi.link/NDIRedistV6), [Mac](https://ndi.link/NDIRedistV6Apple)). Su licencia no deja meterla en el puente: `sdi` la busca en el ordenador y la usa si está (`sdi/ndi.h`, con lo justo de su interfaz pública).
+- `GET /ndi` dice si está instalada y qué señales hay (tarda segundo y medio, lo que tardan en contestar). `POST /inputs` con `{ mode: "ndi", source }` mete una; `PUT /ndi` con `{ program, preview }` enciende la luz de las que están en el aire. Solo en local y desde la app de verdad.
+- Para probar en Linux: `NDI_RUNTIME_DIR_V6` apunta a la carpeta de `libndi.so.6`. Sin `avahi`, las señales no se encuentran solas: se ponen a mano en `~/.ndi/ndi-config.v1.json`.
+- NDI® es una marca registrada de Vizrt NDI AB. https://ndi.video
+
+**25 y 50 imágenes por segundo (desde la 1.6.0):** con el programa a 25 o 50, lo normal en televisión en Europa, se emite a 720p25, 1080p25, 1080p50, 2160p25 o 2160p50. Con un puente anterior sale a 30 o 60.
+
+**Cámaras robotizadas (desde la 1.7.0):** `POST /ptz` con `{ host, protocol, port, do }`. `find` prueba VISCA con el sobre de Sony (UDP 52381), VISCA suelto (UDP 1259), VISCA por TCP (5678) y Panasonic (web, 80) y dice cuál contesta; `move` lleva `pan`, `tilt` y `zoom` de −1 a 1; `save` y `go`, una memoria de 0 a 15. Solo con direcciones de la red local y solo desde la app de verdad. La app repite `move` mientras se mueve: si pasan 1,2 s sin noticias, el puente para la cámara.
 
 **4K:** con el programa en 4K se puede emitir a 2160p30 (30 Mbps) o 2160p60 (35 Mbps). Hace falta tarjeta gráfica y subida de sobra.
 
@@ -125,7 +138,7 @@ Notas:
 | Método | Ruta | Qué hace |
 | --- | --- | --- |
 | `GET` | `/health` | Versión, si hay FFmpeg, codificador, modo, si pide clave y si está ocupado. |
-| `POST` | `/streams` | `{ urls: string[], preset: "720p30" \| "1080p30" \| "1080p60" }` → sesión + `secret`. |
+| `POST` | `/streams` | `{ urls: string[], preset: "720p25" \| "720p30" \| "1080p25" \| "1080p30" \| "1080p50" \| "1080p60" \| "2160p…", hls?: { playlistUrl, segments: [{ seq, url }] } }` → sesión + `secret`. Con `hls`, `urls` puede ir vacío (solo sala). |
 | `GET` | `/cards` | Tarjetas de vídeo de este ordenador, con sus formatos de salida. |
 | `POST` | `/streams` | `{ card, format }` → el programa sale por una tarjeta (los trozos se mandan igual). |
 | `POST` | `/inputs` | `{ mode: "card", card }` → la cámara de una tarjeta, como vídeo. |

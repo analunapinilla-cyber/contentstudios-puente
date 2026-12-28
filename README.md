@@ -1,6 +1,6 @@
 # ContentStudios · Puente de emisión
 
-Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores. También recibe **cámaras de red** (drones, codificadores, cámaras IP por RTMP, SRT o RTSP) y usa las **tarjetas SDI y HDMI** de Blackmagic para meter cámaras y sacar el programa. No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario. Solo las tarjetas SDI piden aparte su controlador gratuito, Desktop Video.
+Programa gratuito para **emitir en directo desde Realización de [ContentStudios](https://contentstudios.app)** a YouTube, Twitch, LinkedIn o cualquier servidor RTMP, con tu propia conexión, como vMix. Desde la 1.1.0 también lleva la **sala propia de ContentStudios** sin límite de espectadores. También recibe **cámaras de red** (drones, codificadores, cámaras IP por RTMP, SRT o RTSP) usa las **tarjetas SDI y HDMI** de Blackmagic para meter cámaras y sacar el programa, trabaja con **NDI** y mueve **cámaras robotizadas** de la red (VISCA y Panasonic). Si se corta internet, vuelve a conectar solo. No hay que instalar nada más: lleva dentro FFmpeg y todo lo necesario. Solo las tarjetas SDI y NDI piden aparte su programa gratuito: Desktop Video y NDI.
 
 ## Descargar
 

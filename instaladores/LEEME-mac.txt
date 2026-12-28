@@ -30,6 +30,11 @@ Con una DeckLink, UltraStudio o Intensity de Blackmagic, instala su programa gra
 «Desktop Video» y abre el puente: sus entradas salen en Añadir › Tarjeta SDI o HDMI, y el
 programa puede salir por ellas en Más › Programa por tarjeta SDI.
 
+CÁMARAS NDI
+Instala gratis NDI (https://ndi.link/NDIRedistV6Apple) y abre el puente:
+las cámaras NDI de tu red salen solas en Añadir › NDI, dron o cámara de red, y el
+programa se puede ofrecer a los demás en Salidas.
+
 CONSEJOS
 - Subida necesaria por cada plataforma: ~5 Mbps (720p), ~6 Mbps (1080p30), ~10 Mbps (1080p60).
 - El puente usa el codificador de vídeo del Mac (VideoToolbox) y apenas carga el equipo.

@@ -20,10 +20,12 @@ LICENCIAS DE ESTE PAQUETE
    enviamos (oferta válida durante 3 años).
    El puente usa FFmpeg como un programa aparte: no lo modifica ni lo enlaza.
 
-3) Tarjetas SDI (archivo «sdi» / «sdi.exe»)
+3) Tarjetas SDI y NDI (archivo «sdi» / «sdi.exe»)
    © ContentStudios. Usa la interfaz pública de las tarjetas de Blackmagic Design
    (© Blackmagic Design, licencia Boost 1.0). No incluye su controlador: se descarga
    gratis de https://www.blackmagicdesign.com/es/support (Desktop Video).
+   El mismo programa recibe y envía NDI con la biblioteca de NDI que tengas instalada,
+   que tampoco va incluida. NDI® es una marca registrada de Vizrt NDI AB (https://ndi.video).
 
 4) Bun (el motor que ejecuta el puente dentro del mismo archivo)
    © Oven, licencia MIT: https://github.com/oven-sh/bun/blob/main/LICENSE.md

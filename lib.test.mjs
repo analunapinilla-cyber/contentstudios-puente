@@ -24,6 +24,15 @@ import {
   redactUrl,
   segmentSeq,
   teeTarget,
+  isLanAddress,
+  isViscaReply,
+  ndiFormat,
+  panasonicPaths,
+  parseNdiSources,
+  parsePtzBody,
+  parseTally,
+  viscaCommands,
+  viscaEnvelope,
 } from "./lib.mjs";
 
 const YT = "rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl";
@@ -55,6 +64,10 @@ test("cuerpo de inicio: lista, duplicados y calidad por defecto", () => {
   assert.deepEqual(parseStartBody({ urls: [YT, "ftp://x"] }), { ok: false, error: "destination:invalid", index: 1 });
   assert.deepEqual(parseStartBody({ urls: [YT, TW], preset: "1080p60" }), { ok: true, urls: [YT, TW], preset: "1080p60", hls: null });
   assert.equal(parseStartBody({ urls: [YT], preset: "8k" }).preset, "1080p30");
+  // A 25 y 50, lo normal en televisión en Europa: también un fotograma clave cada 2 s.
+  const tv = buildFfmpegArgs({ urls: [YT], preset: parseStartBody({ urls: [YT], preset: "1080p50" }).preset, encoder: "libx264" });
+  assert.equal(tv[tv.indexOf("-g") + 1], "100");
+  assert.match(tv[tv.indexOf("-vf") + 1], /fps=50/);
 });
 
 test("nunca enseña la clave", () => {
@@ -67,6 +80,9 @@ test("FFmpeg: fotograma clave cada 2 s, AAC y una salida por destino", () => {
   assert.equal(args[args.indexOf("-c:a") + 1], "aac");
   assert.equal(args.at(-1), teeTarget([YT, TW]));
   assert.ok(args.at(-1).includes("onfail=ignore"));
+  // Cada destino se recupera por su cuenta; con un FFmpeg que no sepa, se emite igual.
+  assert.ok(args.at(-1).includes("use_fifo=1") && args.at(-1).includes("attempt_recovery=1"));
+  assert.ok(!teeTarget([YT], false, false).includes("fifo"));
   assert.equal(args.at(-1).split("|").length, 2);
   assert.ok(encoderArgs("h264_nvenc", { fps: 30, videoKbps: 6000 }).includes("h264_nvenc"));
   assert.deepEqual(encoderArgs("libx264", { fps: 30, videoKbps: 6000 }).slice(0, 2), ["-c:v", "libx264"]);
@@ -204,4 +220,52 @@ test("lo que cuenta la tarjeta", () => {
   assert.equal(cardError("sdi: no-signal\n"), "card:no-signal");
   assert.equal(cardError("sdi: card-busy"), "card:busy");
   assert.equal(cardError("sdi: signal-lost"), null);
+});
+
+const hex = (bytes) => Buffer.from(bytes).toString("hex");
+
+test("cámaras robotizadas: solo de la red del recinto", () => {
+  for (const host of ["192.168.1.20", "10.0.0.5", "172.20.1.1", "169.254.3.4"]) assert.equal(isLanAddress(host), true, host);
+  for (const host of ["8.8.8.8", "172.32.0.1", "192.168.1.999", "camara.local", "010.8.8.8", "192.168.1.2/x", "", null]) assert.equal(isLanAddress(host), false, String(host));
+  assert.equal(parsePtzBody({ host: "8.8.8.8", do: "find" }).error, "ptz:address");
+  assert.equal(parsePtzBody({ host: "10.0.0.5", protocol: "visca-udp", do: "move", pan: 2, tilt: 0, zoom: 0 }).ok, false);
+  assert.equal(parsePtzBody({ host: "10.0.0.5", protocol: "visca-udp", do: "go", slot: 16 }).ok, false);
+  assert.equal(parsePtzBody({ host: "10.0.0.5", protocol: "otra", do: "go", slot: 1 }).ok, false);
+  assert.deepEqual(parsePtzBody({ host: "10.0.0.5", protocol: "visca-udp", do: "go", slot: 1 }).command, { do: "go", slot: 1 });
+});
+
+test("cámaras robotizadas: órdenes VISCA", () => {
+  assert.deepEqual(viscaCommands({ do: "move", pan: 1, tilt: 0.5, zoom: 0 }).map(hex), ["81010601180a0201ff", "8101040700ff"]);
+  assert.deepEqual(viscaCommands({ do: "move", pan: -0.01, tilt: -1, zoom: -1 }).map(hex), ["8101060101140102ff", "8101040737ff"]);
+  assert.deepEqual(viscaCommands({ do: "move", pan: 0, tilt: 0, zoom: 0 }).map(hex), ["8101060101010303ff", "8101040700ff"]);
+  assert.deepEqual(viscaCommands({ do: "save", slot: 2 }).map(hex), ["8101043f0102ff"]);
+  assert.deepEqual(viscaCommands({ do: "go", slot: 2 }).map(hex), ["8101043f0202ff"]);
+  assert.equal(hex(viscaEnvelope(Uint8Array.of(0x81, 0xff), 258)), "010000020000010281ff");
+  assert.equal(isViscaReply(Uint8Array.of(0x90, 0x41, 0xff)), true);
+  assert.equal(isViscaReply(Uint8Array.of(0x81, 0x41, 0xff)), false);
+});
+
+test("cámaras robotizadas: Panasonic", () => {
+  assert.deepEqual(panasonicPaths({ do: "move", pan: 1, tilt: -1, zoom: 0 }), ["/cgi-bin/aw_ptz?cmd=%23PTS9901&res=1", "/cgi-bin/aw_ptz?cmd=%23Z50&res=1"]);
+  assert.deepEqual(panasonicPaths({ do: "go", slot: 3 }), ["/cgi-bin/aw_ptz?cmd=%23R03&res=1"]);
+});
+
+test("NDI: las señales de la red, sin el propio programa", () => {
+  const text = JSON.stringify({ runtime: true, sources: ["PLATO (Camara 10)", "PLATO (Camara 2)", "PLATO (Camara 2)", "MESA (ContentStudios)", "OTRA (ContentStudios)"] });
+  assert.deepEqual(parseNdiSources(text, "mesa"), { runtime: true, sources: ["OTRA (ContentStudios)", "PLATO (Camara 2)", "PLATO (Camara 10)"] });
+  assert.deepEqual(parseNdiSources("", "mesa"), { runtime: false, sources: [] });
+});
+
+test("NDI: el nombre de la señal es un dato, nunca una orden", () => {
+  assert.deepEqual(parseInputBody({ mode: "ndi", source: "PLATO (Cámara 1)" }), { ok: true, ndi: "PLATO (Cámara 1)" });
+  for (const source of ["", "--", "-i", "a\nb", 3, "x".repeat(251), undefined]) assert.equal(parseInputBody({ mode: "ndi", source }).ok, false);
+  assert.deepEqual(parseTally({ program: ["PLATO (Cámara 1)", "-x", 4], preview: "no" }), { program: ["PLATO (Cámara 1)"], preview: [] });
+});
+
+test("NDI: el programa sale con el tamaño y la cadencia que se pida", () => {
+  assert.deepEqual(ndiFormat("1080p50"), { id: "1080p50", label: "1080p50", width: 1920, height: 1080, rate: [50, 1], interlaced: false });
+  assert.equal(ndiFormat("1080i50"), null);
+  assert.equal(parseStartBody({ card: "ndi", format: "1080p25" }).card, "ndi");
+  assert.equal(parseStartBody({ card: "ndi", format: "x" }).ok, false);
+  assert.equal(cardError("sdi: ndi-missing"), "ndi:missing");
 });

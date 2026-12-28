@@ -1,6 +1,6 @@
 // Lógica pura del puente de emisión: sin red ni procesos, para poder probarla con `node --test`.
 
-export const VERSION = "1.5.0";
+export const VERSION = "1.8.0";
 export const DEFAULT_PORT = 8789;
 
 /** Webs desde las que se acepta emitir. Se pueden añadir más con BRIDGE_ORIGINS (separadas por comas). */
@@ -24,10 +24,15 @@ export const HLS_SEGMENT_HEADERS = { "Content-Type": "video/mp2t", "Cache-Contro
 
 /** Calidades que ofrece la app. Bitrate de vídeo en kbps, según las recomendaciones de YouTube. */
 export const PRESETS = {
+  "720p25": { width: 1280, height: 720, fps: 25, videoKbps: 4500 },
   "720p30": { width: 1280, height: 720, fps: 30, videoKbps: 4500 },
+  "1080p25": { width: 1920, height: 1080, fps: 25, videoKbps: 6000 },
   "1080p30": { width: 1920, height: 1080, fps: 30, videoKbps: 6000 },
+  "1080p50": { width: 1920, height: 1080, fps: 50, videoKbps: 9000 },
   "1080p60": { width: 1920, height: 1080, fps: 60, videoKbps: 9000 },
+  "2160p25": { width: 3840, height: 2160, fps: 25, videoKbps: 30000 },
   "2160p30": { width: 3840, height: 2160, fps: 30, videoKbps: 30000 },
+  "2160p50": { width: 3840, height: 2160, fps: 50, videoKbps: 35000 },
   "2160p60": { width: 3840, height: 2160, fps: 60, videoKbps: 35000 },
 };
 
@@ -93,8 +98,35 @@ export function parseHls(value) {
   return { ok: true, hls: { playlistUrl, segments } };
 }
 
-/** El programa por una tarjeta SDI: `{ card: "sdi-0", format: "Hp25" }`. El formato se comprueba luego con los de la tarjeta. */
+/** Con qué nombre sale el programa por NDI. En la red se ve como «ORDENADOR (ContentStudios)». */
+export const NDI_NAME = "ContentStudios";
+const NDI_HEIGHTS = { 720: 1280, 1080: 1920, 2160: 3840 };
+
+/** Los formatos en que se puede ofrecer el programa por NDI: `1080p50`. No dependen de ningún aparato. */
+export function ndiFormat(id) {
+  const match = /^(720|1080|2160)p(25|30|50|60)$/.exec(typeof id === "string" ? id : "");
+  return match ? { id, label: id, width: NDI_HEIGHTS[match[1]], height: Number(match[1]), rate: [Number(match[2]), 1], interlaced: false } : null;
+}
+
+/** El nombre de una señal de la red: «ORDENADOR (Cámara 1)». Va como un dato suelto, nunca dentro de una orden. */
+const isNdiName = (value) => typeof value === "string" && value.length > 0 && value.length <= 250 && !/[\u0000-\u001f]/.test(value) && !value.startsWith("-");
+
+/** Lo que cuenta `sdi ndi-list`, sin repetir (por cable y por wifi a la vez salen dos veces) y sin nuestro propio programa: meterlo en la mesa sería verse a sí misma sin fin. */
+export function parseNdiSources(text, own) {
+  let found;
+  try { found = JSON.parse(text); } catch { return { runtime: false, sources: [] }; }
+  return { runtime: found.runtime === true, sources: [...new Set(found.sources ?? [])].filter((name) => isNdiName(name) && name.toLowerCase() !== `${own} (${NDI_NAME})`.toLowerCase()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) };
+}
+
+/** Qué señales están en el aire y cuáles esperan: enciende la luz de cada cámara. */
+export function parseTally(body) {
+  const names = (value) => (Array.isArray(value) ? value.filter(isNdiName).slice(0, 32) : []);
+  return { program: names(body?.program), preview: names(body?.preview) };
+}
+
+/** El programa por una tarjeta SDI: `{ card: "sdi-0", format: "Hp25" }`. El formato se comprueba luego con los de la tarjeta. Por NDI, `{ card: "ndi", format: "1080p50" }`. */
 function parseCardOutput(body) {
+  if (body.card === "ndi") return ndiFormat(body.format) ? { ok: true, urls: [], preset: null, hls: null, card: "ndi", format: body.format } : { ok: false, error: "card:invalid" };
   const id = sdiNumber(body.card);
   if (id === null || typeof body.format !== "string" || !/^[\w ]{4}$/.test(body.format)) return { ok: false, error: "card:invalid" };
   return { ok: true, urls: [], preset: null, hls: null, card: body.card, format: body.format };
@@ -149,13 +181,20 @@ export function encoderArgs(encoder, { fps, videoKbps }) {
 }
 
 /**
+ * Cada destino va en su propio hilo («fifo»): si se corta, los demás no lo notan y él vuelve a conectar solo, una y otra vez, empezando por
+ * un fotograma clave. Sin respuesta en 8 s se da por cortado. Los «:» van con tres barras: los leen dos capas de FFmpeg.
+ */
+const RECONNECT = ["attempt_recovery=1", "recover_any_error=1", "recovery_wait_time=1", "restart_with_keyframe=1", "drop_pkts_on_overflow=1", "queue_size=1800"].join("\\\\\\:");
+
+/**
  * Una salida por destino con el muxer «tee»: si una plataforma rechaza la clave, las demás siguen.
  * Con sala, una salida más en trozos HLS de 2 s en la carpeta de trabajo (rutas relativas: FFmpeg se lanza en ella).
  */
-export function teeTarget(urls, hls = false) {
-  const outputs = urls.map((url) => `[f=flv:onfail=ignore:flvflags=no_duration_filesize]${url}`);
+/** `from`: por qué trozo sigue la sala. Al volver de un corte no se empieza de cero: quien mira se quedaría parado. */
+export function teeTarget(urls, hls = false, reconnect = true, from = 0) {
+  const outputs = urls.map((url) => `[f=flv:onfail=ignore:${reconnect ? `use_fifo=1:fifo_options=${RECONNECT}:rw_timeout=8000000:` : ""}flvflags=no_duration_filesize]${url}`);
   if (hls) {
-    outputs.push(`[f=hls:onfail=ignore:hls_time=2:hls_list_size=8:start_number=0:hls_flags=delete_segments+independent_segments+temp_file:hls_segment_filename=${HLS_SEGMENT_PATTERN}]${HLS_PLAYLIST}`);
+    outputs.push(`[f=hls:onfail=ignore:hls_time=2:hls_list_size=8:start_number=${from}:hls_flags=delete_segments+independent_segments+temp_file${from ? "+discont_start" : ""}:hls_segment_filename=${HLS_SEGMENT_PATTERN}]${HLS_PLAYLIST}`);
   }
   return outputs.join("|");
 }
@@ -171,7 +210,7 @@ export function segmentSeq(name) {
 }
 
 /** Argumentos de FFmpeg: lee el programa por la entrada estándar y lo manda a todos los destinos. */
-export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
+export function buildFfmpegArgs({ urls, preset, encoder, hls = false, reconnect = true, from = 0 }) {
   const p = PRESETS[preset] ?? PRESETS["1080p30"];
   return [
     "-hide_banner",
@@ -190,7 +229,7 @@ export function buildFfmpegArgs({ urls, preset, encoder, hls = false }) {
     "-flags", "+global_header",
     "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-f", "tee",
-    teeTarget(urls, hls),
+    teeTarget(urls, hls, reconnect, from),
   ];
 }
 
@@ -233,6 +272,7 @@ export function parseInputBody(body) {
     const known = sdiNumber(body.card) !== null || /^dshow-\d{1,2}$/.test(body.card);
     return known ? { ok: true, card: body.card } : { ok: false, error: "input:invalid" };
   }
+  if (body?.mode === "ndi") return isNdiName(body.source) ? { ok: true, ndi: body.source } : { ok: false, error: "input:invalid" };
   const url = parseInputUrl(body?.url);
   return url ? { ok: true, listen: false, port: null, transcode, url } : { ok: false, error: "input:invalid" };
 }
@@ -359,6 +399,7 @@ export function parseCardProgress(text) {
 /** Lo que dice `sdi` al no poder seguir, en palabras de la app. */
 export function cardError(log) {
   const reason = /sdi: ([a-z-]+)/.exec(log)?.[1];
+  if (reason === "ndi-missing") return "ndi:missing";
   if (["driver-missing", "card-missing", "card-busy", "no-signal"].includes(reason)) return `card:${reason.replace("card-", "")}`;
   return /Could not run graph|already in use/i.test(log) ? "card:busy" : null;
 }
@@ -413,6 +454,79 @@ export function failedDestinations(log, urls) {
 }
 
 /** Los trozos llegan por peticiones separadas y pueden adelantarse: se escriben siempre en orden. */
+// ---- Cámaras robotizadas ----
+// VISCA (Sony, PTZOptics, AVer, Lumens, Marshall, BirdDog…) por red, y el protocolo propio de Panasonic, que es por web.
+
+/** Formas de hablar con una cámara, en el orden en que se prueban. */
+export const PTZ_PROTOCOLS = ["visca-sony", "visca-udp", "visca-tcp", "panasonic"];
+export const PTZ_PORTS = { "visca-sony": 52381, "visca-udp": 1259, "visca-tcp": 5678, panasonic: 80 };
+export const PTZ_SLOTS = 16;
+
+/** Solo cámaras de la red de casa o del recinto, y por su número: el puente no habla con nada de internet. */
+export function isLanAddress(host) {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(typeof host === "string" ? host : "")?.slice(1).map(Number);
+  // Con ceros delante hay programas que lo leen en otra base y acabarían en otra dirección.
+  if (!parts || parts.some((part) => part > 255) || parts.join(".") !== host) return false;
+  const [a, b] = parts;
+  return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+}
+
+/** Lo que pide la app: buscar la cámara, moverla, acercarla, o guardar y recuperar una posición. */
+export function parsePtzBody(body) {
+  const bad = { ok: false, error: "ptz:invalid" };
+  const { host, protocol, port } = body ?? {};
+  if (!isLanAddress(host)) return { ok: false, error: "ptz:address" };
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) return bad;
+  if (body.do === "find") return { ok: true, host, port, command: { do: "find" } };
+  if (!PTZ_PROTOCOLS.includes(protocol)) return bad;
+  const speed = (value) => typeof value === "number" && value >= -1 && value <= 1;
+  const target = { ok: true, host, port, protocol };
+  switch (body.do) {
+    case "move": return speed(body.pan) && speed(body.tilt) && speed(body.zoom) ? { ...target, command: { do: "move", pan: body.pan, tilt: body.tilt, zoom: body.zoom } } : bad;
+    case "save":
+    case "go": return Number.isInteger(body.slot) && body.slot >= 0 && body.slot < PTZ_SLOTS ? { ...target, command: { do: body.do, slot: body.slot } } : bad;
+    default: return bad;
+  }
+}
+
+const viscaSpeed = (value, max) => Math.max(1, Math.round(Math.abs(value) * max));
+/** Órdenes VISCA, una por movimiento. `pan` a la derecha y `tilt` hacia arriba son positivos. */
+export function viscaCommands(command) {
+  const message = (...bytes) => Uint8Array.from([0x81, 0x01, ...bytes, 0xff]);
+  if (command.do === "save") return [message(0x04, 0x3f, 0x01, command.slot)];
+  if (command.do === "go") return [message(0x04, 0x3f, 0x02, command.slot)];
+  const { pan, tilt, zoom } = command;
+  return [
+    message(0x06, 0x01, viscaSpeed(pan, 0x18), viscaSpeed(tilt, 0x14), pan < 0 ? 1 : pan > 0 ? 2 : 3, tilt > 0 ? 1 : tilt < 0 ? 2 : 3),
+    message(0x04, 0x07, zoom === 0 ? 0 : (zoom > 0 ? 0x20 : 0x30) + Math.round(Math.abs(zoom) * 7)),
+  ];
+}
+/** Pregunta que contesta cualquier cámara VISCA: ¿estás encendida? */
+export const VISCA_HELLO = Uint8Array.from([0x81, 0x09, 0x04, 0x00, 0xff]);
+export const isViscaReply = (data) => data.length >= 3 && data[0] >= 0x90 && data[0] <= 0xf0 && data[data.length - 1] === 0xff;
+
+/** Sobre de Sony: tipo, tamaño y número de orden delante de cada mensaje. */
+export function viscaEnvelope(payload, sequence, type = 0x0100) {
+  const out = new Uint8Array(8 + payload.length);
+  const view = new DataView(out.buffer);
+  view.setUint16(0, type);
+  view.setUint16(2, payload.length);
+  view.setUint32(4, sequence >>> 0);
+  out.set(payload, 8);
+  return out;
+}
+
+/** Las mismas órdenes para Panasonic: van en la dirección de una página. 50 es quieta; 01 y 99, lo más rápido a cada lado. */
+export function panasonicPaths(command) {
+  const two = (value) => String(value).padStart(2, "0");
+  const speed = (value) => two(Math.min(99, Math.max(1, 50 + Math.round(value * 49))));
+  const path = (text) => `/cgi-bin/aw_ptz?cmd=%23${text}&res=1`;
+  if (command.do === "find") return [path("O")];
+  if (command.do === "save") return [path(`M${two(command.slot)}`)];
+  if (command.do === "go") return [path(`R${two(command.slot)}`)];
+  return [path(`PTS${speed(command.pan)}${speed(command.tilt)}`), path(`Z${speed(command.zoom)}`)];
+}
+
 export class ChunkQueue {
   constructor(limitBytes = 64 * 1024 * 1024) {
     this.next = 0;
