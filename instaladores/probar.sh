@@ -46,6 +46,7 @@ ptz '"do":"go","slot":2'
 sleep 1
 kill $CAMERA 2>/dev/null
 cat ../camara.log
+grep -q '810106010c.*0203ff' ../camara.log || fail "se pierde la primera orden de movimiento"
 grep -q '8101043f0202ff' ../camara.log || fail "no llega la orden de ir a la posición"
 grep -q '81010601.*0303ff' ../camara.log || fail "la cámara no se para sola"
 # Emite a 25 imágenes por segundo. El destino se cae a mitad y vuelve: tiene que volver a conectar solo.

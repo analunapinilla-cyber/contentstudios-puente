@@ -457,7 +457,10 @@ function viscaLink(host, protocol, port) {
   };
   if (tcp) { socket.setNoDelay(true); socket.on("data", heard); socket.on("close", close); } else socket.on("message", (data, from) => { if (from.address === host) heard(data); });
   socket.on("error", close);
-  const write = (bytes) => { if (tcp) socket.write(bytes); else socket.send(bytes, port, host, (error) => { if (error) close(); }); };
+  // Hasta que no conecta se guarda: en Windows, lo escrito antes se pierde y la cámara no hacía caso a la primera orden.
+  let early = tcp ? [] : null;
+  if (tcp) socket.once("connect", () => { const held = early; early = null; for (const bytes of held) socket.write(bytes); });
+  const write = (bytes) => { if (early) early.push(bytes); else if (tcp) socket.write(bytes); else socket.send(bytes, port, host, (error) => { if (error) close(); }); };
   const link = {
     touch() { clearTimeout(timer); timer = setTimeout(close, 60_000); timer.unref(); },
     send(message) { write(sony ? viscaEnvelope(message, (sequence += 1)) : message); },
