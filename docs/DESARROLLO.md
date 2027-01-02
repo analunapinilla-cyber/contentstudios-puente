@@ -127,7 +127,7 @@ Notas:
 | `BRIDGE_HOST` | `127.0.0.1` | Dónde escucha. Cualquier otra cosa es «modo servidor» y exige `BRIDGE_TOKEN`. |
 | `BRIDGE_PORT` | `8789` | Puerto. La app busca `http://127.0.0.1:8789`. |
 | `BRIDGE_TOKEN` | — | Clave para el modo servidor. |
-| `BRIDGE_ORIGINS` | — | Webs extra autorizadas, separadas por comas (ya van contentstudios.app, www, beta, sus previews de Vercel y localhost:3000). |
+| `BRIDGE_ORIGINS` | — | Webs extra autorizadas, separadas por comas (ya van contentstudios.app, www, beta y localhost:3000). |
 | `BRIDGE_ENCODER` | automático | Fuerza un codificador: `libx264`, `h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_videotoolbox`. |
 | `SDI_PATH` | `bin/sdi` | Ruta al programa de las tarjetas SDI. Sin él, todo lo demás funciona igual. |
 | `BRIDGE_MAX_SESSIONS` | 1 local / 3 servidor | Emisiones a la vez. |
