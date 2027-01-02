@@ -38,11 +38,11 @@ import {
 const YT = "rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl";
 const TW = "rtmp://live.twitch.tv/app/live_123_abc";
 
-test("solo acepta la app y sus previews", () => {
+test("solo acepta la app y lo que se añada a mano", () => {
   const allowed = parseOrigins("https://evento.ejemplo.com/");
   assert.ok(isAllowedOrigin("https://contentstudios.app", allowed));
   assert.ok(isAllowedOrigin("https://evento.ejemplo.com", allowed));
-  assert.ok(isAllowedOrigin("https://contentstudios-git-dev-lluch7.vercel.app", allowed));
+  assert.ok(!isAllowedOrigin("https://contentstudios-web-falsa.vercel.app", allowed));
   assert.ok(!isAllowedOrigin("https://contentstudios.app.malo.com", allowed));
   assert.ok(!isAllowedOrigin("https://otra-web.vercel.app", allowed));
   assert.ok(!isAllowedOrigin(undefined, allowed));

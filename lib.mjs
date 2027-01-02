@@ -1,6 +1,6 @@
 // Lógica pura del puente de emisión: sin red ni procesos, para poder probarla con `node --test`.
 
-export const VERSION = "1.8.0";
+export const VERSION = "1.8.1";
 export const DEFAULT_PORT = 8789;
 
 /** Webs desde las que se acepta emitir. Se pueden añadir más con BRIDGE_ORIGINS (separadas por comas). */
@@ -41,11 +41,12 @@ export function parseOrigins(env) {
   return [...new Set([...DEFAULT_ORIGINS, ...extra])];
 }
 
-/** Las previews de Vercel (contentstudios-*.vercel.app) también cuentan como la app. */
+/**
+ * Solo las direcciones de la lista. Antes valía cualquier contentstudios-*.vercel.app, pero ese nombre lo puede registrar
+ * cualquiera en Vercel y emitir desde este ordenador. Para una web de pruebas: BRIDGE_ORIGINS.
+ */
 export function isAllowedOrigin(origin, allowed) {
-  if (!origin) return false;
-  if (allowed.includes(origin)) return true;
-  return /^https:\/\/contentstudios-[a-z0-9-]+\.vercel\.app$/.test(origin);
+  return Boolean(origin) && allowed.includes(origin);
 }
 
 export function isLoopbackHost(host) {

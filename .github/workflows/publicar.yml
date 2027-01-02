@@ -14,8 +14,10 @@ on:
       - .github/workflows/publicar.yml
   workflow_dispatch:
 
+# Por defecto solo leer. Publicar lo puede hacer un único paso, que no ejecuta código descargado. Las acciones van fijadas por su
+# huella (no por «v5»): si alguien cambia esa versión en su origen, aquí no entra.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: publicar
@@ -25,9 +27,9 @@ jobs:
   fabricar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
 
@@ -37,7 +39,7 @@ jobs:
       - name: Fabricar instaladores
         run: bash instaladores/build-installers.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: instaladores
           path: dist/*.zip
@@ -56,10 +58,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           path: codigo
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: instaladores
       - name: Abrir el puente y usarlo
@@ -73,9 +75,12 @@ jobs:
     needs: probar
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: publicar # Con «Required reviewers» en Settings → Environments, no se publica nada sin que Ana lo apruebe
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: instaladores
           path: dist
@@ -85,10 +90,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="v$(node -p "require('./package.json').version")"
+          # Una versión publicada no se cambia nunca: si alguien la sustituyera, nadie lo vería. Para sacar otra, sube «version».
           if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" dist/*.zip --clobber
-          else
-            gh release create "$VERSION" dist/*.zip --latest \
-              --title "Puente de emisión ${VERSION#v}" \
-              --notes "Instaladores del puente de emisión gratuito de ContentStudios para Windows, Mac con chip Apple y Mac Intel. Descomprime y abre con doble clic: lleva FFmpeg dentro. Instrucciones en el LEEME.txt de cada paquete."
+            echo "::error::La versión $VERSION ya está publicada. Sube «version» en package.json para publicar este cambio."
+            exit 1
           fi
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "$VERSION" dist/*.zip dist/SHA256SUMS.txt --latest \
+            --title "Puente de emisión ${VERSION#v}" \
+            --notes "Instaladores del puente de emisión gratuito de ContentStudios para Windows, Mac con chip Apple y Mac Intel. Descomprime y abre con doble clic: lleva FFmpeg dentro. Instrucciones en el LEEME.txt de cada paquete. SHA256SUMS.txt lleva la huella de cada archivo."
